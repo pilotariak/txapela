@@ -1,0 +1,59 @@
+# Tournament lifecycle
+
+A tournament moves through five statuses, one step forward at a time, through `PATCH {"status": …}`:
+
+```text
+draft → registration → pools → finals → finished
+```
+
+Any other change, the current status included, answers 409 `invalid-transition`. There is no step back: each status
+freezes something that the next ones rely on.
+
+## Draft: shape the tournament
+
+A new tournament is a draft, and a draft is never public: without the organizer token, it and everything under it
+answer 404.
+
+The draft is the only status where the organizer changes the frame of the tournament: its aire, specialties and target
+scores, points, ranking and courts. They define what a valid score is, how teams are ranked and where matches are
+played. Once teams have played, changing them would change the meaning of results already recorded. Outside draft,
+touching them answers 409 `not-a-draft`, even with their current value. Only a draft can be deleted.
+
+Series and teams can already be created in draft, but slots cannot: a draft's courts are replaced whole on each change,
+so slots attached to them would vanish.
+
+## Registration: fill the series
+
+The tournament is public. The organizer creates series, registers teams, withdraws a team or registers it again, as
+long as the series and the tournament have room. Each limit is checked in the statement that writes, so two
+concurrent registrations never take the last place twice.
+
+The organizer can also define the slots of the courts, which no longer change.
+
+## Pools: play the round robins
+
+Moving to `pools` closes the registrations: series and teams no longer come or go (409 `registration-closed`). The
+teams of each series are therefore fixed, and the draw can use them.
+
+In this status only, the organizer:
+
+- draws each series into pools of 4 to 6 teams, and moves a team between pools, until the first result of the series;
+- places the matches on the slots, moves them, removes them from their slot;
+- records and corrects results and forfeits;
+- orders teams level on points and goal average with a tiebreak.
+
+A team that withdraws now stays in its pool, and the organizer records each of its remaining matches as a forfeit.
+
+The standings are computed from the matches on every read, never stored, so a corrected score updates them at once.
+
+## Finals and finished
+
+`finals` freezes the pools: draws, moves, placements, results and tiebreaks answer 409 `not-in-pools`, so the final
+phase starts from standings that no longer change. The final phase itself (brackets, barrages, seeding from pool
+ranks) comes with [#10](https://github.com/pilotariak/txapela/issues/10). `finished` closes the tournament.
+
+## What stays editable
+
+Some fields carry no rule that other data depends on, so they stay editable in every status: the name, organizing
+club, venue, dates, fee and maximum teams of the tournament (within the rules), the name and position of a series, and
+the players and fee of a team.
