@@ -23,7 +23,8 @@ txapela/
 │   ├── api/
 │   │   ├── mod.rs          # routes(): the /api/v1 prefix (v1! macro), finish(): problem 404/405, Cache-Control, CORS;
 │   │   │                   # body reading (size, JSON, no null, no value quoted), the :slug, :series, :number,
-│   │   │                   # :pool and :match parameters; ATTEMPTS of a write of the pools
+│   │   │                   # :pool, :match, :court, :date and :time parameters; ATTEMPTS of a write of the pools
+│   │   │                   # or the slots
 │   │   ├── health.rs       # GET /api/v1/health
 │   │   ├── contract.rs     # GET /api/v1/openapi.json: the committed openapi.json, embedded with include_str!
 │   │   ├── tournaments.rs  # GET|POST /tournaments, GET|PATCH|DELETE /tournaments/:slug
@@ -32,27 +33,31 @@ txapela/
 │   │   │                   # the public and organizer views of a player
 │   │   ├── pools.rs        # POST …/series/:series/draw, GET …/series/:series/pools, POST …/pools/:pool/teams (move);
 │   │   │                   # the public view of a team in a pool, a match or a standings line
-│   │   ├── matches.rs      # GET …/series/:series/matches, GET …/pools/:pool/matches/:match, PUT …/:match/result;
-│   │   │                   # the extensible phase and state of a match
+│   │   ├── matches.rs      # GET …/series/:series/matches, GET …/pools/:pool/matches/:match, PUT …/:match/result,
+│   │   │                   # PUT|DELETE …/:match/slot; the extensible phase and state of a match, its slot
 │   │   ├── standings.rs    # GET …/series/:series/standings, PUT …/pools/:pool/tiebreak
+│   │   ├── slots.rs        # POST /tournaments/:slug/slots, PUT|DELETE …/slots/:court/:date/:time; the view of a
+│   │   │                   # court with its number, and of a slot
+│   │   ├── calendar.rs     # GET /tournaments/:slug/calendar[?week=YYYY-Www]: the slots by ISO week, with their match
 │   │   ├── auth.rs         # Interim organizer check: Bearer token vs the ORGANIZER_TOKEN_SHA256 secret
 │   │   ├── cors.rs         # ALLOWED_ORIGINS, the preflight, the CORS headers of /api/ responses
 │   │   ├── problem.rs      # RFC 9457 errors, one stable type per error; the closed and extensible type lists
 │   │   └── openapi.rs      # cfg(test) only: builds openapi.json, which contract.rs serves, and checks it is up to date
 │   ├── db/
 │   │   ├── mod.rs          # Parameter binding (numbers, text, dates, booleans, JSON rows), batch, the Selection a
-│   │   │                   # read loads, written and written_last
+│   │   │                   # read loads, written, written_last and changes
 │   │   ├── tournaments.rs  # tournaments, and a whole tournament read or written with its courts and specialties
 │   │   ├── courts.rs       # courts
 │   │   ├── tournament_specialties.rs # tournament_specialties
 │   │   ├── series.rs       # series, the teams of a series, what a tournament change must keep
 │   │   ├── teams.rs        # teams, and a whole team read or written with its players; the registered teams; the
 │   │   │                   # entrants of a draw
-│   │   ├── players.rs      # players; their public fields only for the pools, matches and standings
+│   │   ├── players.rs      # players; their public fields only for the pools, matches, standings and calendar
 │   │   ├── pools.rs        # pools, the guard of a write of the pools, the pools of a series read with their teams,
 │   │   │                   # players and matches, a draw and a move written in one batch
 │   │   ├── pool_teams.rs   # pool_teams: the teams of a pool, a move, the tiebreak
-│   │   └── matches.rs      # matches: the matches of the pools, a result
+│   │   ├── matches.rs      # matches: the matches of the pools with their slot, a result, a placement on a slot
+│   │   └── slots.rs        # slots: a definition in one statement, what a slot holds, a removal, the calendar
 │   ├── domain/
 │   │   ├── mod.rs          # Pure logic and types, no worker import: unit tests run by cargo test on the host
 │   │   ├── rule.rs         # A broken rule (422) and the checks shared by every resource: text, integers
@@ -65,10 +70,12 @@ txapela/
 │   │   ├── draw.rs         # The draw: seed order, pools of 4 to 6, snake order, the same-club rule
 │   │   ├── pool.rs         # A pool named A to Z, its teams and matches, the revision, a move, a tiebreak
 │   │   ├── round_robin.rs  # The circle method, with a bye per round for an odd number of teams
-│   │   ├── matches.rs      # A match: phase, pool, number, round, teams, state and score
+│   │   ├── matches.rs      # A match: phase, pool, number, round, teams, state and score, slot
 │   │   ├── score.rs        # A result: the teams of the match, a valid score, a forfeit as the target score to 0
 │   │   ├── standings.rs    # The standings of a pool, computed from its matches: points, goal average, tiebreak
 │   │   ├── slug.rs         # The public key of a tournament, and of a series within it
+│   │   ├── slot.rs         # A slot (court number, date, time HH:MM), a definition in bulk, a placement, a removal
+│   │   ├── calendar.rs     # The ISO week YYYY-Www of a date, its Monday and Sunday, slots grouped by week
 │   │   ├── civil.rs        # YYYY-MM-DD civil dates, the date in Europe/Paris of an instant
 │   │   └── token.rs        # SHA-256 of the organizer token, constant-time comparison
 │   └── web/
@@ -81,7 +88,8 @@ txapela/
 ├── tests/
 │   ├── worker.mjs          # Starts build/ in Miniflare with the bindings of wrangler.toml and the test organizer
 │   │                       # token's hash, optionally capturing its logs; applies the migrations; request helper;
-│   │                       # tournament, series, team and player fixtures; a drawn tournament, a result
+│   │                       # tournament, series, team and player fixtures; a drawn tournament, a result; slots
+│   │                       # defined, a match placed
 │   ├── health.test.mjs     # Worker tests, run with node:test: health route and security headers
 │   ├── contract.test.mjs   # GET /api/v1/openapi.json: the committed file, unchanged, its headers and CORS
 │   ├── problem.test.mjs    # 404 and 405 problems under /api/
@@ -93,6 +101,9 @@ txapela/
 │   ├── pools.test.mjs      # The draw, the pools and a move: rules, order of checks, concurrent draws, moves, results
 │   ├── matches.test.mjs    # The matches and their results: scores, forfeits, corrections, results against finals
 │   ├── standings.test.mjs  # The standings, forfeits and corrections, the tiebreak, tiebreaks against moves
+│   ├── slots.test.mjs      # Slots in bulk, one added or removed: rules, still-a-draft, slot-taken, against placements
+│   ├── placement.test.mjs  # A match placed, moved and removed from its slot; draws and moves; concurrent placements
+│   ├── calendar.test.mjs   # The calendar by ISO week, ?week, the public view of a match, a draft
 │   ├── privacy.test.mjs    # No licence or contact in a public response, a problem detail or a log line
 │   ├── auth.test.mjs       # The organizer check, including a Worker without the secret
 │   └── database.test.mjs   # D1 binding, migrations, tables, foreign keys and the cascade on delete
@@ -125,11 +136,13 @@ nothing needs `pub`. New code goes here:
   too, and give an `Option` field of a request `nullable = false`: the API answers 422 to a `null`.
 - **`db/`**: D1 queries, one file per table, returning `domain` types. No INTEGER PRIMARY KEY leaves D1: statements
   find a tournament by its slug, a series by the slug of its tournament and its own, a team by the slug of its
-  tournament and its number, a pool by its series and its number, and a match by its pool and its number. Child rows
+  tournament and its number, a pool by its series and its number, a match by its pool and its number, and a slot by
+  the slug of its tournament, the number of its court (`courts.position`), its date and its time. Child rows
   are inserted with `(SELECT id FROM tournaments WHERE slug = ?)` (or the same for a team) in the batch that inserts
   their parent.
 - **`domain/`**: pure logic and types: the rules of a tournament, a series, a team and its players, the status
-  transitions, slugs, civil dates, the organizer token's hash, the draw, the round robin, results and standings. It
+  transitions, slugs, civil dates, the organizer token's hash, the draw, the round robin, results and standings, slots
+  and their placement, and the ISO week of the calendar. It
   reads no randomness either: a draw is the same for the same teams. `rule.rs` holds the shape of a broken rule and the
   checks every resource shares. It never imports `worker`, so `cargo test` runs it on the host. It reads no clock: the
   routes read the Worker's clock (`worker::Date::now()`) and pass the time in, as the registration date of a team.
@@ -177,9 +190,15 @@ Every API route lives under `/api/v1/`. Installed app versions stay in use for m
 | `GET`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match`        | public    | A match, its teams, state and score                                                      |
 | `PUT`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/result` | organizer | Record or correct the result of a match, in pools: the match                             |
 | `GET`    | `/api/v1/tournaments/:slug/series/:series/standings`                         | public    | The standings of each pool, computed from its matches                                    |
+| `PUT`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`   | organizer | Place a match on a free slot, or move it there, in pools: the match                      |
+| `DELETE` | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`   | organizer | Remove a match from its slot, in pools: the match, still scheduled                       |
+| `POST`   | `/api/v1/tournaments/:slug/slots`                                            | organizer | Define slots in bulk, once out of draft: how many were added and kept                    |
+| `PUT`    | `/api/v1/tournaments/:slug/slots/:court/:date/:time`                         | organizer | Add one slot, once out of draft: 201 when new, 200 when it exists, the slot              |
+| `DELETE` | `/api/v1/tournaments/:slug/slots/:court/:date/:time`                         | organizer | Remove one slot that holds no match, once out of draft: 204                              |
+| `GET`    | `/api/v1/tournaments/:slug/calendar`                                         | public    | Every slot by ISO week with its match; `?week=YYYY-Www` keeps one week                   |
 
 `openapi.json` describes every route, its bodies and errors, and `GET /api/v1/openapi.json` serves it. The next
-resources come with the next issues ([#9](https://github.com/pilotariak/txapela/issues/9) to
+resources come with the next issues ([#10](https://github.com/pilotariak/txapela/issues/10) and
 [#11](https://github.com/pilotariak/txapela/issues/11)), and how organizers and players authenticate is still open
 ([#5](https://github.com/pilotariak/txapela/issues/5)): until then, the organizer enters every registration.
 
@@ -193,12 +212,13 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   secret with `wrangler secret put ORGANIZER_TOKEN_SHA256`; for `make dev`, see Running Locally.
 - **Reads** (`auth::viewer`): without `Authorization`, the public view, without drafts; with the organizer token,
   drafts included; with any other `Authorization`, 401, so that an organizer with a wrong token is told so. The series,
-  teams, pools, matches and standings of a draft answer 404 without the token, like the draft.
-- **Order of checks**: 401, then 404 (unknown slug, series, team number, pool or match, or a draft without the token:
-  the same problem), then the body (422), then the rules of `domain`: the status first (409 `not-a-draft`,
-  `invalid-transition`, `registration-closed` or `not-in-pools`), then 422 on the merged state, then the other rows
-  (409 `slug-taken`, `block-taken`, `number-taken`, `series-full`, `tournament-full`, `series-has-teams`,
-  `series-has-results`).
+  teams, pools, matches, standings and calendar of a draft answer 404 without the token, like the draft.
+- **Order of checks**: 401, then 404 (unknown slug, series, team number, pool, match or court, a path date or time
+  that cannot be one, or a draft without the token: the same problem), then the body or the query (422), then the
+  rules of `domain`: the status first (409 `not-a-draft`, `invalid-transition`, `registration-closed`,
+  `not-in-pools` or `still-a-draft`), then 422 on the merged state, then the other rows (409 `slug-taken`,
+  `block-taken`, `number-taken`, `series-full`, `tournament-full`, `series-has-teams`, `series-has-results`,
+  `slot-taken`). A draft has no slot: the removal of a slot answers 409 `still-a-draft` before it looks the slot up.
 - **Slug**: chosen at creation, immutable (a `PATCH` with `slug` answers 422): 3 to 64 characters among a-z, 0-9 and
   single hyphens, starting and ending with a letter or a digit. A duplicate answers 409 `slug-taken`. A path that
   cannot be a slug answers 404. A series has a slug of the same form, unique within its tournament: its public key in
@@ -254,9 +274,10 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   with an odd number of teams gets a bye each round, and each team rests once. A match has a `phase` (`pool`, as
   Frontis names it; the final phase comes with #10), its pool, a number within the pool from 1 (its public key with the
   pool, in `…/pools/:pool/matches/:match`, a path of decimal digits without a leading zero), a round, its two teams
-  (the better seed first), a `state` (`scheduled`, `played`, `forfeit`, `postponed`) and, with a result, its score.
-  `phase` and `state` are `x-extensible-enum` lists in the contract: #9 sets `postponed` and #10 adds phases. The slot
-  of a match (date, time, court) comes with the calendar (#9).
+  (the better seed first), a `state` (`scheduled`, `played`, `forfeit`, `postponed`), with a result its score, and,
+  once placed, its `slot` (absent until then: the date is still to set). `phase` and `state` are `x-extensible-enum`
+  lists in the contract: postponing a match ([#22](https://github.com/pilotariak/txapela/issues/22)) sets
+  `postponed`, and #10 adds phases. A draw or a move generates matches without a slot.
 - **Results** (`PUT …/matches/:match/result`): recorded and corrected (recorded again) while the tournament is `pools`.
   The body names the two teams of the match in either order (`teams`, 422 for another pair) and gives exactly one of
   `score` (in the order of `teams`) or `forfeited_by` (a team of the match). A score is valid when one team reaches
@@ -270,6 +291,36 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   their rank (1, 2, 2, 4), by number. The organizer's tiebreak (`PUT …/pools/:pool/tiebreak {"teams": […]}`, every
   team of the pool once, or none to remove it, 422 otherwise) is the last sort key: it separates teams level on
   points and goal average, and only them.
+- **Slots**: a court of the tournament at a civil date and a time of day, in Europe/Paris, never turned into an
+  instant. Its public key is the court number (its place in the tournament's `courts`, from 1: court names are free
+  text, which a path does not carry), its date `YYYY-MM-DD` and its time `HH:MM` (00:00 to 23:59), as in
+  `…/slots/:court/:date/:time`; a court, date or time of a path that cannot be one, or a court the tournament does not
+  have, answers 404, and the colon of the time may come percent-encoded (`%3A`, as `encodeURIComponent` writes it).
+  Every view of a slot shows its court with its number and name. The organizer writes slots once the tournament has
+  left draft, when its courts no longer change (409 `still-a-draft` in draft, in every write of the slots), in any
+  later status: in bulk (`POST …/slots {"from", "to", "days", "courts": [{"court", "times"}]}`: on each day of `days`,
+  `monday` to `sunday`, from `from` to `to`, both included, a slot at each time of each court; days, courts and the
+  times of a court non-empty and each once, `to` on or after `from`, 1 to 1000 slots, 422 otherwise; 200 with
+  `{"added", "existing"}`), or one at a time (`PUT`: 201 when new, 200 when it exists). Both keep a slot that exists,
+  with its match, so a request can be repeated; a definition is one statement reading a JSON array with `json_each`.
+  `DELETE` removes a slot that holds no match (409 `slot-taken` otherwise), and answers 204 for a slot that does not
+  exist. Slots are not checked against the dates of the tournament, and a tournament `PATCH` never checks slots.
+  No team unavailability and no conflict rule ([#21](https://github.com/pilotariak/txapela/issues/21)): a team in two
+  matches at the same date and time, on two courts, is accepted. Automatic placement is
+  [#23](https://github.com/pilotariak/txapela/issues/23).
+- **Placement** (`PUT …/matches/:match/slot {"court", "date", "time"}`, `DELETE …/matches/:match/slot`): while the
+  tournament is `pools` (409 `not-in-pools`), the organizer places a match on a slot of the tournament (422 when it
+  has no such slot), moves it to another one, or removes it from its slot: the match stays `scheduled`, its date to
+  set, and the slot is free. A slot holds one match at most, which D1 enforces with the unique index of
+  `matches.slot_id`: a slot that holds another match answers 409 `slot-taken`; the slot the match already holds, or
+  removing a match without a slot, changes nothing. A result keeps the slot. A new draw or a move generates the
+  matches of its pools again, without a slot, which frees the slots of the matches it deleted. Both answer the match.
+- **Calendar** (`GET /tournaments/:slug/calendar`): the courts of the tournament (number and name, the columns of the
+  grid) and every slot grouped by the ISO week of its date (`YYYY-Www`: weeks start on Monday, and week 1 holds the
+  first Thursday of its year, so 2027-01-01 is in 2026-W53), by date, then time, then court, each with the match it
+  holds: its series, phase, pool, number, the public view of its two teams and its state. `?week=YYYY-Www` keeps that
+  week alone, even without a slot; a week that is not one, or that its year does not have, or `week` twice, answers
+  422. Without it, the weeks that have slots. Public, like the tournament: a draft's answers 404 without the token.
 - **Status**: `draft` → `registration` → `pools` → `finals` → `finished`, one step forward only, through
   `PATCH {"status": ...}`; any other value, the current one included, answers 409 `invalid-transition`. A new
   tournament is a draft. A draft is never public.
@@ -288,8 +339,8 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   `max_teams` goes down. A series `PATCH` cannot set `max_teams` below its registered teams (409 `series-full`) nor
   move the block of a series that has teams, withdrawn ones included (409 `series-has-teams`). A team `PATCH`
   replaces both players.
-- **DELETE**: a tournament in draft only, otherwise 409 `not-a-draft`; its courts, specialties, series, teams,
-  players, pools and matches go with it (ON DELETE CASCADE). A series without teams only (409 `series-has-teams`; the foreign key of
+- **DELETE**: a tournament in draft only, otherwise 409 `not-a-draft`; its courts, slots, specialties, series,
+  teams, players, pools and matches go with it (ON DELETE CASCADE). A series without teams only (409 `series-has-teams`; the foreign key of
   `teams` refuses it too). A team with its players.
 - **Errors** are `application/problem+json` (RFC 9457) with a stable `type`,
   `https://txapela.pilotariak.com/problems/<name>`: the list is the `ProblemType` enum of `problem.rs`. Never rename
@@ -298,24 +349,26 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   messages, and names an unknown field or variant only when it looks like a name of the API (a letter, then
   letters, digits or underscores), never an email address or a phone number.
 
-  | Type                  | Status | When                                                                                                |
-  | --------------------- | ------ | --------------------------------------------------------------------------------------------------- |
-  | `unauthorized`        | 401    | No organizer token, a malformed or wrong one, or no valid secret                                    |
-  | `not-found`           | 404    | Unknown path under `/api/`, unknown slug, series, team, pool or match, or a draft without the token |
-  | `method-not-allowed`  | 405    | Another method on a known path                                                                      |
-  | `slug-taken`          | 409    | Another tournament has this slug, or another series of the tournament                               |
-  | `not-a-draft`         | 409    | Changing aire, specialties, points, ranking or courts, or deleting, outside draft                   |
-  | `invalid-transition`  | 409    | A status change other than one step forward                                                         |
-  | `invalid-request`     | 422    | Body too large, not JSON, unknown field, `null`, or a broken rule                                   |
-  | `internal`            | 500    | txapela failed                                                                                      |
-  | `registration-closed` | 409    | A series or team change that needs draft or registration, from `pools` on                           |
-  | `series-full`         | 409    | A team beyond the maximum of its series, or a series maximum below its registered teams             |
-  | `tournament-full`     | 409    | A team beyond the maximum teams of the tournament                                                   |
-  | `number-taken`        | 409    | Another team of the tournament has this number                                                      |
-  | `block-taken`         | 409    | Another series of the tournament has this number block                                              |
-  | `series-has-teams`    | 409    | Deleting a series that has teams, or moving its number block                                        |
-  | `not-in-pools`        | 409    | A draw, a move, a tiebreak or a result while the tournament is not `pools`                          |
-  | `series-has-results`  | 409    | A draw or a move once the series has a result, played or forfeit                                    |
+  | Type                  | Status | When                                                                                                       |
+  | --------------------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+  | `unauthorized`        | 401    | No organizer token, a malformed or wrong one, or no valid secret                                           |
+  | `not-found`           | 404    | Unknown path under `/api/`, unknown slug, series, team, pool, match or court, or a draft without the token |
+  | `method-not-allowed`  | 405    | Another method on a known path                                                                             |
+  | `slug-taken`          | 409    | Another tournament has this slug, or another series of the tournament                                      |
+  | `not-a-draft`         | 409    | Changing aire, specialties, points, ranking or courts, or deleting, outside draft                          |
+  | `invalid-transition`  | 409    | A status change other than one step forward                                                                |
+  | `invalid-request`     | 422    | Body too large, not JSON, unknown field, `null`, or a broken rule                                          |
+  | `internal`            | 500    | txapela failed                                                                                             |
+  | `registration-closed` | 409    | A series or team change that needs draft or registration, from `pools` on                                  |
+  | `series-full`         | 409    | A team beyond the maximum of its series, or a series maximum below its registered teams                    |
+  | `tournament-full`     | 409    | A team beyond the maximum teams of the tournament                                                          |
+  | `number-taken`        | 409    | Another team of the tournament has this number                                                             |
+  | `block-taken`         | 409    | Another series of the tournament has this number block                                                     |
+  | `series-has-teams`    | 409    | Deleting a series that has teams, or moving its number block                                               |
+  | `not-in-pools`        | 409    | A draw, a move, a tiebreak, a result or a placement while the tournament is not `pools`                    |
+  | `series-has-results`  | 409    | A draw or a move once the series has a result, played or forfeit                                           |
+  | `still-a-draft`       | 409    | A write of the slots while the tournament is a draft, whose courts can still change                        |
+  | `slot-taken`          | 409    | Removing a slot that holds a match, or placing a match on a slot that holds another one                    |
 
 - **OpenAPI**: `openapi.json` is the contract, OpenAPI 3.1, generated by utoipa from the `#[utoipa::path]`
   annotations of the handlers. `cargo test` fails when it differs from the code: run `make openapi` and commit it.
@@ -333,8 +386,8 @@ resources come with the next issues ([#9](https://github.com/pilotariak/txapela/
   an open list too (`response-property-became-not-enum`, ERR): `FROZEN` never changes, and those routes send no other
   type (a tournament `PATCH` refused by its series and teams answers 422). Every type is listed again in
   `ExtensibleProblemType`, an `x-extensible-enum` that clients read as open: the 409 of the series and teams routes
-  (`SeriesAndTeamsConflict`) and of the pools, matches and standings routes (`PoolsConflict`) refers to it, so a new
-  type stays additive there. Their 401, 404 and 422 reuse the closed responses. A new route with a new problem type
+  (`SeriesAndTeamsConflict`), of the pools, matches and standings routes (`PoolsConflict`), and of the slots routes
+  and the slot of a match (`SlotsConflict`) refers to it, so a new type stays additive there. Their 401, 404 and 422 reuse the closed responses. A new route with a new problem type
   refers to the extensible list. A response value whose list will grow, such as the `phase` and `state` of a match,
   is an `x-extensible-enum` too, never a closed `enum`.
 - **CORS** (`cors.rs`): one list, the `ALLOWED_ORIGINS` Worker variable (origins separated by commas), drives CORS.
@@ -362,7 +415,8 @@ Pilotariak landing pages (design tokens from frontis `DESIGN.md`).
 - **Personal data.** Organizers write the contact details and licence numbers of players. Never log them, never
   return them on a public route, never quote them in a problem detail (a rule's message names the field, not the
   value), and never paste remote rows into an issue, a pull request or a log. `tests/privacy.test.mjs` reads every
-  GET route of `openapi.json` without the token: a new public route is checked by it. The contract route,
+  GET route of `openapi.json` without the token: a new public route is checked by it, and its pools, matches,
+  standings and calendar routes with a drawn series and a match on a slot. The contract route,
   `/api/v1/openapi.json`, is the only one that skips the check of the organizer-only field names, which the
   contract names by design; it is still checked for their values. Never add a data route to that exception.
 - **No clock in `domain`.** Routes read the Worker's clock and pass the time in, so that every rule is tested on the
@@ -383,11 +437,19 @@ Pilotariak landing pages (design tokens from frontis `DESIGN.md`).
   `pools` and, for a draw or a move, a series without result (`db::pools::guard`); a move and a tiebreak also carry
   `series.pools_revision`, which every draw and move adds one to in the last statement of its batch, so that a move
   never writes matches computed from pools that changed meanwhile (`db::written_last` reads that statement). A result
-  carries the two teams of its match. Those routes read, check and write up to `api::ATTEMPTS` times: a refused write
-  reads the new state, and answers the problem of a rule it now breaks. Many rows go in one statement as a JSON
-  array read with `json_each(?)`: D1 caps the parameters of a statement. The tests of `concurrent …` in
-  `tests/teams.test.mjs`, `tests/series.test.mjs`, `tests/pools.test.mjs`, `tests/matches.test.mjs` and
-  `tests/standings.test.mjs` check the rows left by concurrent requests.
+  carries the two teams of its match. A placement or a removal of a match from its slot carries the status `pools`
+  and `series.pools_revision`, so that it never writes onto a match that a draw or a move generated again, and a
+  placement also the slot, which must exist and hold no other match (the unique index of `matches.slot_id` refuses a
+  second match too). The writes of the slots carry a tournament out of draft, and the removal of a slot that it holds
+  no match (the foreign key of `matches.slot_id` refuses it too). Those routes read, check and write up to
+  `api::ATTEMPTS` times: a refused write reads the new state, and answers the problem of a rule it now breaks. Many
+  rows go in one statement as a JSON array read with `json_each(?)`: D1 caps the parameters of a statement, and a
+  definition of slots stops at 1000. The tests of `concurrent …` in `tests/teams.test.mjs`, `tests/series.test.mjs`,
+  `tests/pools.test.mjs`, `tests/matches.test.mjs`, `tests/standings.test.mjs`, `tests/slots.test.mjs` and
+  `tests/placement.test.mjs` check the rows left by concurrent requests.
+- **Slots after draft.** A draft's `PATCH` deletes and inserts its courts again (`db/courts.rs`): slots exist only
+  once the tournament has left draft, so they never meet that rewrite. Keep it that way: a slot hangs under a court,
+  and a court that holds slots never changes.
 - **Frozen problem types.** Never add a type to `FROZEN` in `problem.rs`, nor send a new type from the health and
   tournaments routes: their contract lists a closed `enum`. A new type goes to the end of `ProblemType`, and only
   routes whose error responses refer to `ExtensibleProblemType` send it.
@@ -473,7 +535,8 @@ make lint            # prek run -a: license headers, formatting, YAML/TOML/JSON,
   token, `ORGANIZER_TOKEN`, computed at run time; `startWorker({ bindings })` replaces a binding, or leaves it out
   when set to `undefined`, and `startWorker({ logs })` pushes every line the Worker logs into the `logs` array.
   `createTeams()` registers numbered teams of invented players, `drawnTournament()` a tournament in pools with a drawn
-  series, and `recordResult()` records the result of a match.
+  series, `recordResult()` records the result of a match, `defineSlots()` defines the slots of a weekend of the
+  fixture's two courts, and `placeMatch()` places a match on a slot.
 - Fixtures are fictional: invented players, clubs, venues and addresses, licence numbers like `LIC-EXEMPLE-…`, and
   contacts on `example.org` (reserved for examples, RFC 2606); never real player names or contact details.
 - A property of a pure function whose inputs are few is checked for every input rather than sampled: the round robin

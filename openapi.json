@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "txapela",
-    "description": "Pelota tournaments run by a club. Paths are under /api/v1. Organizers write with a bearer token; reads are public, and a draft tournament, with its series and teams, is seen only with the organizer token. The licence numbers and contacts of players are for the organizer only. Errors are RFC 9457 problem details with a stable type. Dates are civil dates YYYY-MM-DD in Europe/Paris. Every API response sends Cache-Control: private, no-store.",
+    "description": "Pelota tournaments run by a club. Paths are under /api/v1. Organizers write with a bearer token; reads are public, and a draft tournament, with its series and teams, is seen only with the organizer token. The licence numbers and contacts of players are for the organizer only. Errors are RFC 9457 problem details with a stable type. Dates are civil dates YYYY-MM-DD and times HH:MM, in Europe/Paris. Every API response sends Cache-Control: private, no-store.",
     "contact": {
       "name": "Nicolas Lamirault",
       "email": "nicolas.lamirault@gmail.com"
@@ -280,6 +280,62 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tournaments/{slug}/calendar": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "The calendar of a tournament: its slots by ISO week, each with the match it holds. The\ncalendar of a draft only with the organizer token.",
+        "operationId": "getCalendar",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "week",
+            "in": "query",
+            "description": "An ISO week YYYY-Www, such as 2027-W14: that week alone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The slots of the tournament by ISO week",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Calendar"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "security": [
+          {},
           {
             "bearer": []
           }
@@ -901,6 +957,165 @@
         ]
       }
     },
+    "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/slot": {
+      "put": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Place a match on a slot of the tournament, or move it there from its slot (organizer), while\nthe tournament is `pools`. The slot holds no other match: a slot holds one match at most. A\nteam may play two matches at the same date and time on two courts: no rule checks it yet. A\nnew draw or a move of a team generates the matches of its pools again, without a slot.",
+        "operationId": "placeMatch",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "Series slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pool",
+            "in": "path",
+            "description": "Pool name: A, B, C…",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "path",
+            "description": "Match number within the pool",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The match on its slot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotsConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Remove a match from its slot (organizer), while the tournament is `pools`: the match stays\n`scheduled`, its date to set, and the slot is free. A match without a slot stays without one.",
+        "operationId": "unplaceMatch",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "Series slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pool",
+            "in": "path",
+            "description": "Pool name: A, B, C…",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "path",
+            "description": "Match number within the pool",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The match without a slot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotsConflict"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/teams": {
       "post": {
         "tags": [
@@ -1102,6 +1317,214 @@
         },
         "security": [
           {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tournaments/{slug}/slots": {
+      "post": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Define slots in bulk (organizer), once the tournament has left draft: on each day of `days`\nfrom `from` to `to`, a slot at each time of each court, at most 1000 at once. A slot that\nexists is kept, with the match it holds: the same definition can be sent again.",
+        "operationId": "defineSlots",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotDefinition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How many slots the definition added, and kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotsDefined"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotsConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tournaments/{slug}/slots/{court}/{date}/{time}": {
+      "put": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Add one slot (organizer), once the tournament has left draft: 201 when it is new, 200 when it\nexists, kept with the match it holds.",
+        "operationId": "addSlot",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "court",
+            "in": "path",
+            "description": "Court number: its place in the courts of the tournament, from 1",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "date",
+            "in": "path",
+            "description": "Civil date YYYY-MM-DD, Europe/Paris",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time",
+            "in": "path",
+            "description": "Time HH:MM, Europe/Paris; the colon may be sent as %3A",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The slot, which already existed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slot"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The slot, added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slot"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotsConflict"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Remove one slot (organizer), once the tournament has left draft, while it holds no match: a\nmatch leaves its slot first. Removing a slot that does not exist changes nothing.",
+        "operationId": "removeSlot",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "court",
+            "in": "path",
+            "description": "Court number: its place in the courts of the tournament, from 1",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "date",
+            "in": "path",
+            "description": "Civil date YYYY-MM-DD, Europe/Paris",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time",
+            "in": "path",
+            "description": "Time HH:MM, Europe/Paris; the colon may be sent as %3A",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The slot is gone, or never existed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/SlotsConflict"
+          }
+        },
+        "security": [
           {
             "bearer": []
           }
@@ -1397,6 +1820,129 @@
           "trinquet"
         ]
       },
+      "Calendar": {
+        "type": "object",
+        "description": "`GET /tournaments/:slug/calendar`.",
+        "required": [
+          "courts",
+          "weeks"
+        ],
+        "properties": {
+          "courts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumberedCourt"
+            },
+            "description": "The courts of the tournament, in order: the columns of the grid."
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarWeek"
+            },
+            "description": "By week. Without `week`, the weeks that have slots; with it, that week alone, even\nwithout a slot."
+          }
+        }
+      },
+      "CalendarMatch": {
+        "type": "object",
+        "description": "The match a slot holds.",
+        "required": [
+          "series",
+          "phase",
+          "pool",
+          "number",
+          "teams",
+          "state"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its number within the pool.",
+            "example": 1,
+            "minimum": 1
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MatchPhase"
+          },
+          "pool": {
+            "type": "string",
+            "description": "Its pool: A, B, C…",
+            "example": "A",
+            "pattern": "^[A-Z]$"
+          },
+          "series": {
+            "type": "string",
+            "description": "The slug of its series.",
+            "example": "1re-serie-a"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MatchState"
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSummary"
+            },
+            "description": "The two teams, the better seed first.",
+            "maxItems": 2,
+            "minItems": 2
+          }
+        }
+      },
+      "CalendarSlot": {
+        "type": "object",
+        "description": "A slot of the calendar.",
+        "required": [
+          "court",
+          "date",
+          "time"
+        ],
+        "properties": {
+          "court": {
+            "$ref": "#/components/schemas/NumberedCourt"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2027-04-10"
+          },
+          "match": {
+            "$ref": "#/components/schemas/CalendarMatch",
+            "description": "The match it holds. Absent: the slot is free."
+          },
+          "time": {
+            "type": "string",
+            "description": "`HH:MM`, Europe/Paris.",
+            "example": "10:00",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          }
+        }
+      },
+      "CalendarWeek": {
+        "type": "object",
+        "description": "The slots of an ISO week.",
+        "required": [
+          "week",
+          "slots"
+        ],
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarSlot"
+            },
+            "description": "By date, then time, then court."
+          },
+          "week": {
+            "type": "string",
+            "description": "`YYYY-Www`: weeks start on Monday, and week 1 holds the first Thursday of its year.",
+            "example": "2027-W14",
+            "pattern": "^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$"
+          }
+        }
+      },
       "Court": {
         "type": "object",
         "description": "A named court of the venue, such as `Trinquet A`, used by the calendar.",
@@ -1408,6 +1954,36 @@
             "type": "string",
             "description": "Trimmed, not empty, unique within the tournament.",
             "example": "Trinquet A"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourtTimes": {
+        "type": "object",
+        "description": "The times of one court in a definition of slots.",
+        "required": [
+          "court",
+          "times"
+        ],
+        "properties": {
+          "court": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of a court of the tournament: its place in its courts, from 1.",
+            "example": 1,
+            "minimum": 1
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each time once, `HH:MM` in Europe/Paris.",
+            "example": [
+              "10:00",
+              "14:00"
+            ],
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -1633,6 +2209,19 @@
         },
         "additionalProperties": false
       },
+      "Day": {
+        "type": "string",
+        "description": "A day of the week, as a definition of slots names it.",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
       "Draw": {
         "type": "object",
         "description": "`POST /tournaments/:slug/series/:series/draw`.",
@@ -1669,7 +2258,7 @@
       },
       "ExtensibleProblemDocument": {
         "type": "object",
-        "description": "The body of an error response whose `type` list grows: the series, teams, pools,\nmatches and standings routes.",
+        "description": "The body of an error response whose `type` list grows: the series, teams, pools,\nmatches, standings, slots and calendar routes.",
         "required": [
           "type",
           "title",
@@ -1714,7 +2303,9 @@
           "https://txapela.pilotariak.com/problems/block-taken",
           "https://txapela.pilotariak.com/problems/series-has-teams",
           "https://txapela.pilotariak.com/problems/not-in-pools",
-          "https://txapela.pilotariak.com/problems/series-has-results"
+          "https://txapela.pilotariak.com/problems/series-has-results",
+          "https://txapela.pilotariak.com/problems/still-a-draft",
+          "https://txapela.pilotariak.com/problems/slot-taken"
         ]
       },
       "Health": {
@@ -1784,6 +2375,10 @@
             ],
             "maxItems": 2,
             "minItems": 2
+          },
+          "slot": {
+            "$ref": "#/components/schemas/Slot",
+            "description": "Where and when it is played. Absent until the organizer places it: the date is still to\nset (\"date à définir\")."
           },
           "state": {
             "$ref": "#/components/schemas/MatchState"
@@ -1865,6 +2460,36 @@
         },
         "additionalProperties": false
       },
+      "MatchSlot": {
+        "type": "object",
+        "description": "`PUT /tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`: a slot of the\ntournament.",
+        "required": [
+          "court",
+          "date",
+          "time"
+        ],
+        "properties": {
+          "court": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of a court of the tournament: its place in its courts, from 1.",
+            "example": 1,
+            "minimum": 1
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "`YYYY-MM-DD`, Europe/Paris.",
+            "example": "2027-04-10"
+          },
+          "time": {
+            "type": "string",
+            "description": "`HH:MM`, Europe/Paris.",
+            "example": "10:00"
+          }
+        },
+        "additionalProperties": false
+      },
       "MatchState": {
         "type": "string",
         "description": "Where a match stands: scheduled, played, forfeit or postponed. The list grows: a client shows the values it knows and falls back on the raw value for the others.",
@@ -1892,6 +2517,27 @@
           }
         },
         "additionalProperties": false
+      },
+      "NumberedCourt": {
+        "type": "object",
+        "description": "A court of the tournament.",
+        "required": [
+          "number",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Trinquet A"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its place in the courts of the tournament, from 1: the key of its slots.",
+            "example": 1,
+            "minimum": 1
+          }
+        }
       },
       "Player": {
         "type": "object",
@@ -2249,6 +2895,98 @@
               "$ref": "#/components/schemas/Series"
             },
             "description": "By position, then slug."
+          }
+        }
+      },
+      "Slot": {
+        "type": "object",
+        "description": "A slot: a court of the tournament at a civil date and a time of day, in Europe/Paris.",
+        "required": [
+          "court",
+          "date",
+          "time"
+        ],
+        "properties": {
+          "court": {
+            "$ref": "#/components/schemas/NumberedCourt"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2027-04-10"
+          },
+          "time": {
+            "type": "string",
+            "description": "`HH:MM`, from 00:00 to 23:59.",
+            "example": "10:00",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          }
+        }
+      },
+      "SlotDefinition": {
+        "type": "object",
+        "description": "`POST /tournaments/:slug/slots`: on each day of `days` from `from` to `to`, both included, a\nslot at each time of each court.",
+        "required": [
+          "from",
+          "to",
+          "days",
+          "courts"
+        ],
+        "properties": {
+          "courts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CourtTimes"
+            },
+            "description": "Each court once, with its times.",
+            "minItems": 1
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Day"
+            },
+            "description": "The days of the week that get slots, each once.",
+            "example": [
+              "saturday",
+              "sunday"
+            ],
+            "minItems": 1
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first date, `YYYY-MM-DD` in Europe/Paris. The dates of the tournament do not bound\nit.",
+            "example": "2027-04-10"
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "The last date, on or after `from`.",
+            "example": "2027-06-12"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlotsDefined": {
+        "type": "object",
+        "description": "`POST /tournaments/:slug/slots`: what the definition wrote.",
+        "required": [
+          "added",
+          "existing"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "description": "The slots the definition added.",
+            "example": 18,
+            "minimum": 0
+          },
+          "existing": {
+            "type": "integer",
+            "description": "The slots of the definition that already existed, kept as they were.",
+            "example": 2,
+            "minimum": 0
           }
         }
       },
@@ -2781,6 +3519,16 @@
           }
         }
       },
+      "SlotsConflict": {
+        "description": "A write of the slots, or a placement of a match on a slot, that the tournament or the\nslot forbid: the tournament is still a draft (slots), or not in its pools (placements),\nor the slot holds a match.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExtensibleProblemDocument"
+            }
+          }
+        }
+      },
       "Unauthorized": {
         "description": "No organizer token, a malformed or wrong one, or no secret to check it against.",
         "headers": {
@@ -2850,6 +3598,10 @@
     {
       "name": "standings",
       "description": "The standings of each pool, computed from its matches on every read"
+    },
+    {
+      "name": "calendar",
+      "description": "The slots of the courts, the matches placed on them, and the calendar by ISO week"
     }
   ]
 }

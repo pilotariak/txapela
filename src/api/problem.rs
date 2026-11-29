@@ -19,6 +19,7 @@ use worker::{Error, Response, console_error};
 
 use crate::domain::pool::PoolError;
 use crate::domain::series::SeriesError;
+use crate::domain::slot::SlotError;
 use crate::domain::team::TeamError;
 use crate::domain::tournament::ChangeError;
 
@@ -99,6 +100,10 @@ problem_types! {
     NotInPools = ("https://txapela.pilotariak.com/problems/not-in-pools", 409, "The tournament is not in its pools"),
     /// The series has a result: its pools are no longer drawn again, and no team moves.
     SeriesHasResults = ("https://txapela.pilotariak.com/problems/series-has-results", 409, "The series has results"),
+    /// The tournament is still a draft: its courts can still change, so it has no slots yet.
+    StillADraft = ("https://txapela.pilotariak.com/problems/still-a-draft", 409, "The tournament is still a draft"),
+    /// The slot holds a match: it is not removed, and no other match goes on it.
+    SlotTaken = ("https://txapela.pilotariak.com/problems/slot-taken", 409, "The slot holds a match"),
 }
 
 /// The problem types of the health and tournaments routes, the closed `enum` of the
@@ -270,6 +275,18 @@ impl From<PoolError> for Problem {
     }
 }
 
+impl From<SlotError> for Problem {
+    fn from(error: SlotError) -> Self {
+        let kind = match &error {
+            SlotError::StillADraft(_) => ProblemType::StillADraft,
+            SlotError::NotInPools(_) => ProblemType::NotInPools,
+            SlotError::Invalid(_) => ProblemType::InvalidRequest,
+            SlotError::Taken(_) => ProblemType::SlotTaken,
+        };
+        Self::detail(kind, error.to_string())
+    }
+}
+
 /// Logs what failed without request data: a D1 message names a table or a constraint, never a
 /// bound value. Other errors are logged by kind only, since a deserialization message can quote
 /// a stored value.
@@ -331,7 +348,7 @@ pub(crate) mod responses {
     pub(crate) struct Unprocessable(ProblemDocument);
 
     /// The body of an error response whose `type` list grows: the series, teams, pools,
-    /// matches and standings routes.
+    /// matches, standings, slots and calendar routes.
     #[derive(Serialize, utoipa::ToSchema)]
     pub(crate) struct ExtensibleProblemDocument {
         #[serde(rename = "type")]
@@ -354,14 +371,23 @@ pub(crate) mod responses {
     #[derive(utoipa::ToResponse)]
     #[response(content_type = "application/problem+json")]
     pub(crate) struct PoolsConflict(ExtensibleProblemDocument);
+
+    /// A write of the slots, or a placement of a match on a slot, that the tournament or the
+    /// slot forbid: the tournament is still a draft (slots), or not in its pools (placements),
+    /// or the slot holds a match.
+    #[derive(utoipa::ToResponse)]
+    #[response(content_type = "application/problem+json")]
+    pub(crate) struct SlotsConflict(ExtensibleProblemDocument);
 }
 
 #[cfg(test)]
 mod tests {
     use super::{FROZEN, Problem, ProblemType};
     use crate::domain::pool::PoolError;
+    use crate::domain::pool::PoolName;
     use crate::domain::rule::Invalid;
     use crate::domain::series::SeriesError;
+    use crate::domain::slot::{Held, SlotError, SlotTaken, StillADraft};
     use crate::domain::slug::Slug;
     use crate::domain::status::{InvalidTransition, NotInPools, RegistrationClosed, Status};
     use crate::domain::team::TeamError;
@@ -409,6 +435,12 @@ mod tests {
                 "The tournament is not in its pools",
             ),
             (ProblemType::SeriesHasResults, 409, "The series has results"),
+            (
+                ProblemType::StillADraft,
+                409,
+                "The tournament is still a draft",
+            ),
+            (ProblemType::SlotTaken, 409, "The slot holds a match"),
         ] {
             assert_eq!(kind.status(), status, "{kind:?} answers {status}");
             assert_eq!(kind.title(), title, "{kind:?} is titled {title:?}");
@@ -550,5 +582,46 @@ mod tests {
                 "{kind:?} is new: only routes whose errors refer to the open list send it"
             );
         }
+    }
+
+    #[test]
+    fn slot_errors_map_to_their_problem_outside_the_closed_list() {
+        let held = Held {
+            series: Slug::parse("1re-serie-a").expect("should be a slug"),
+            pool: PoolName::parse("A").expect("should be a pool name"),
+            number: 1,
+        };
+        for (error, kind) in [
+            (
+                SlotError::StillADraft(StillADraft),
+                ProblemType::StillADraft,
+            ),
+            (
+                SlotError::NotInPools(NotInPools(Status::Finals)),
+                ProblemType::NotInPools,
+            ),
+            (SlotError::Invalid(invalid()), ProblemType::InvalidRequest),
+            (SlotError::Taken(SlotTaken(held)), ProblemType::SlotTaken),
+        ] {
+            let detail = error.to_string();
+            let problem = Problem::from(error);
+            assert_eq!(problem.kind, kind, "{detail} answers {kind:?}");
+            assert_eq!(
+                problem.detail.as_deref(),
+                Some(detail.as_str()),
+                "the detail names the rule"
+            );
+        }
+        for kind in [ProblemType::StillADraft, ProblemType::SlotTaken] {
+            assert!(
+                !FROZEN.contains(&kind),
+                "{kind:?} is new: only routes whose errors refer to the open list send it"
+            );
+        }
+        assert_eq!(
+            &ProblemType::ALL[ProblemType::ALL.len() - 2..],
+            &[ProblemType::StillADraft, ProblemType::SlotTaken],
+            "new types go to the end of the list"
+        );
     }
 }

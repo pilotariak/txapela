@@ -3,7 +3,8 @@
 
 // The personal data of players: licence numbers and contacts are for the organizer only. They
 // appear in no public response, no problem detail and no log line of the Worker. The pools,
-// matches and standings show the public view of a team to every caller, the organizer included.
+// matches, standings and calendar show the public view of a team to every caller, the organizer
+// included.
 // The values below are fictional and distinctive, so that a leak is found by its text.
 
 import assert from "node:assert/strict";
@@ -14,7 +15,9 @@ import {
   assertProblem,
   createSeries,
   createTournament,
+  defineSlots,
   moveTo,
+  placeMatch,
   playerBody,
   startApi,
   teamBody,
@@ -40,7 +43,8 @@ const CONTRACT = "/openapi.json";
 
 const OPEN = "privacy-open";
 const DRAFT = "privacy-draft";
-// In pools, drawn, with a result: every route of the pools, matches and standings has data.
+// In pools, drawn, with a result and a match on a slot: every route of the pools, matches,
+// standings and calendar has data.
 const POOLS = "privacy-pools";
 
 const logs = [];
@@ -79,8 +83,8 @@ async function seed(slug) {
   }
 }
 
-// A tournament in pools: four teams whose players carry secrets, drawn in one pool, and the
-// result of its first match.
+// A tournament in pools: four teams whose players carry secrets, drawn in one pool, the result of
+// its first match, and that match on a slot.
 async function seedPools(slug) {
   await createTournament(call, { slug });
   await createSeries(call, slug);
@@ -107,6 +111,10 @@ async function seedPools(slug) {
   });
   assert.equal(result.status, 200, "a result recorded");
   await result.body?.cancel();
+  await defineSlots(call, slug);
+  const placed = await placeMatch(call, slug, "A", 1, { court: 1, date: "2027-04-10", time: "10:00" });
+  assert.equal(placed.status, 200, "a match on a slot");
+  await placed.body?.cancel();
 }
 
 before(async () => {
@@ -166,13 +174,14 @@ test("no public route returns a licence, a contact, a registration date or a fee
       assert.doesNotMatch(text, ORGANIZER_ONLY, `GET ${path} holds no organizer-only field`);
     }
   }
-  const pools = publicPaths(POOLS).filter((path) => /\/(pools|matches|standings)/.test(path));
+  const pools = publicPaths(POOLS).filter((path) => /\/(pools|matches|standings|calendar)/.test(path));
   assert.ok(pools.includes(`/tournaments/${POOLS}/series/1re-serie-a/pools/A/matches/1`), "the contract lists the match route");
+  assert.ok(pools.includes(`/tournaments/${POOLS}/calendar`), "the contract lists the calendar");
   for (const options of [{}, asOrganizer]) {
     for (const path of pools) {
       const res = await call("GET", path, options);
       const text = await res.text();
-      assert.equal(res.status, 200, `GET ${path}: the pools of the series are drawn`);
+      assert.equal(res.status, 200, `GET ${path}: the pools of the series are drawn, a match placed`);
       assert.match(text, /"first_name":"Ane"/, `GET ${path} shows the names of the players`);
       assertNoSecret(text, `GET ${path}${options.token ? " as the organizer" : ""}`);
       assert.doesNotMatch(text, ORGANIZER_ONLY, `GET ${path} holds no organizer-only field, whoever calls`);
@@ -251,6 +260,16 @@ test("no problem detail quotes a licence or a contact", async () => {
         call("PUT", `/tournaments/${POOLS}/series/1re-serie-a/pools/A/matches/1/result`, {
           ...asOrganizer,
           body: { teams: [SECRETS.ane.contact, 104], score: [40, 33] },
+        }),
+      422,
+      "invalid-request",
+    ],
+    [
+      "a contact sent as the time of a slot",
+      () =>
+        call("PUT", `/tournaments/${POOLS}/series/1re-serie-a/pools/A/matches/2/slot`, {
+          ...asOrganizer,
+          body: { court: 1, date: "2027-04-10", time: SECRETS.kepa.contact },
         }),
       422,
       "invalid-request",

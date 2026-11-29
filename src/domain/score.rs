@@ -122,6 +122,7 @@ mod tests {
             round: 2,
             teams: [104, 102],
             state: MatchState::Scheduled,
+            slot: None,
         }
     }
 

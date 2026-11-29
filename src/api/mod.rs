@@ -11,6 +11,7 @@
 //! it from the Worker's clock, passed in.
 
 mod auth;
+mod calendar;
 mod contract;
 pub(crate) mod cors;
 mod health;
@@ -20,6 +21,7 @@ mod openapi;
 mod pools;
 pub(crate) mod problem;
 mod series;
+mod slots;
 mod standings;
 mod teams;
 mod tournaments;
@@ -31,7 +33,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use worker::{D1Database, Env, Response, RouteContext, Router};
 
+use crate::domain::civil::parse_date;
 use crate::domain::pool::PoolName;
+use crate::domain::slot::TimeOfDay;
 use crate::domain::slug::Slug;
 use crate::domain::team::parse_number;
 use cors::Cors;
@@ -49,10 +53,11 @@ macro_rules! v1 {
 /// The largest request body: a tournament is a few kilobytes at most.
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
-/// How many times a write of the pools reads the state D1 holds, checks it with the rules of
-/// `domain`, and runs its guarded write. D1 refuses the write when another request changed the
-/// pools in between, such as a move of another team: the next attempt reads the new state, and
-/// answers the problem of a rule it now breaks. After the last refusal, [`refusal`] answers 500.
+/// How many times a write of the pools or of the slots reads the state D1 holds, checks it with
+/// the rules of `domain`, and runs its guarded write. D1 refuses the write when another request
+/// changed that state in between, such as a move of another team or a match placed on the slot:
+/// the next attempt reads the new state, and answers the problem of a rule it now breaks. After
+/// the last refusal, [`refusal`] answers 500.
 const ATTEMPTS: usize = 3;
 
 /// Sends the problem of a failed handler.
@@ -65,7 +70,7 @@ async fn run(handler: impl Future<Output = ApiResult<Response>>) -> worker::Resu
 
 /// Registers the API routes on the router.
 pub(crate) fn routes(router: Router<'_, ()>) -> Router<'_, ()> {
-    router
+    let router = router
         .get(v1!("/health"), |_, _| health::get())
         .get(v1!("/openapi.json"), |_, _| contract::get())
         .get_async(v1!("/tournaments"), |req, ctx| {
@@ -143,7 +148,35 @@ pub(crate) fn routes(router: Router<'_, ()>) -> Router<'_, ()> {
         .get_async(
             v1!("/tournaments/:slug/series/:series/standings"),
             |req, ctx| run(standings::get(req, ctx)),
+        );
+    calendar_routes(router)
+}
+
+/// Registers the routes of the slots, of the slot of a match and of the calendar.
+fn calendar_routes(router: Router<'_, ()>) -> Router<'_, ()> {
+    router
+        .put_async(
+            v1!("/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot"),
+            |req, ctx| run(matches::place(req, ctx)),
         )
+        .delete_async(
+            v1!("/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot"),
+            |req, ctx| run(matches::unplace(req, ctx)),
+        )
+        .post_async(v1!("/tournaments/:slug/slots"), |req, ctx| {
+            run(slots::define(req, ctx))
+        })
+        .put_async(
+            v1!("/tournaments/:slug/slots/:court/:date/:time"),
+            |req, ctx| run(slots::add(req, ctx)),
+        )
+        .delete_async(
+            v1!("/tournaments/:slug/slots/:court/:date/:time"),
+            |req, ctx| run(slots::remove(req, ctx)),
+        )
+        .get_async(v1!("/tournaments/:slug/calendar"), |req, ctx| {
+            run(calendar::get(req, ctx))
+        })
 }
 
 /// What every `/api/*` response needs, after the router: no caching, a problem instead of the
@@ -209,6 +242,36 @@ fn match_param(ctx: &RouteContext<()>) -> ApiResult<i64> {
     ctx.param("match")
         .and_then(|value| parse_number(value))
         .ok_or_else(|| Problem::new(ProblemType::NotFound))
+}
+
+/// The `:court` of a path, the number of a court: 404 when it cannot be one. The route checks
+/// that the tournament has this court.
+fn court_param(ctx: &RouteContext<()>) -> ApiResult<i64> {
+    ctx.param("court")
+        .and_then(|value| parse_number(value))
+        .ok_or_else(|| Problem::new(ProblemType::NotFound))
+}
+
+/// The `:date` of a path, a civil date `YYYY-MM-DD`: 404 when it cannot be one.
+fn date_param(ctx: &RouteContext<()>) -> ApiResult<jiff::civil::Date> {
+    ctx.param("date")
+        .and_then(|value| parse_date(value))
+        .ok_or_else(|| Problem::new(ProblemType::NotFound))
+}
+
+/// The `:time` of a path, `HH:MM`: 404 when it cannot be one. The router matches the path as the
+/// client sent it, percent-encoded: a colon sent as `%3A`, as `encodeURIComponent` writes it,
+/// reads as a colon.
+fn time_param(ctx: &RouteContext<()>) -> ApiResult<TimeOfDay> {
+    ctx.param("time")
+        .and_then(|value| TimeOfDay::parse(&decode_colon(value)))
+        .ok_or_else(|| Problem::new(ProblemType::NotFound))
+}
+
+/// `%3A` or `%3a`, the percent-encoded colon, as `:`. No other escape: a time holds digits and a
+/// colon only.
+fn decode_colon(value: &str) -> String {
+    value.replace("%3A", ":").replace("%3a", ":")
 }
 
 /// The JSON body of a request: 422 when it is too large, not JSON, or holds a `null`. No field
@@ -329,7 +392,7 @@ fn no_content() -> ApiResult<Response> {
 mod tests {
     use serde_json::json;
 
-    use super::{is_identifier, reject_nulls, without_value};
+    use super::{decode_colon, is_identifier, reject_nulls, without_value};
 
     #[test]
     fn a_null_anywhere_is_named_by_its_path() {
@@ -407,6 +470,19 @@ mod tests {
             ),
         ] {
             assert_eq!(without_value(message), expected, "{message}");
+        }
+    }
+
+    #[test]
+    fn a_time_in_a_path_reads_its_colon_raw_or_percent_encoded() {
+        for (sent, read) in [
+            ("10:00", "10:00"),
+            ("10%3A00", "10:00"),
+            ("10%3a00", "10:00"),
+            ("10%2000", "10%2000"),
+            ("1000", "1000"),
+        ] {
+            assert_eq!(decode_colon(sent), read, "{sent}");
         }
     }
 

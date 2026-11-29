@@ -19,6 +19,7 @@ pub(crate) mod players;
 pub(crate) mod pool_teams;
 pub(crate) mod pools;
 pub(crate) mod series;
+pub(crate) mod slots;
 pub(crate) mod teams;
 pub(crate) mod tournament_specialties;
 pub(crate) mod tournaments;
@@ -120,10 +121,16 @@ pub(crate) fn written_last(results: &[D1Result]) -> Result<bool> {
 }
 
 fn wrote(result: Option<&D1Result>) -> Result<bool> {
+    Ok(changes(result)? > 0)
+}
+
+/// How many rows a statement wrote, as D1 counts them: an `INSERT … ON CONFLICT DO NOTHING`
+/// counts the rows it inserted, and an `UPDATE` every row its `WHERE` selects, even when the new
+/// values are the old ones.
+pub(crate) fn changes(result: Option<&D1Result>) -> Result<usize> {
     result
         .and_then(|result| result.meta().ok().flatten())
         .and_then(|meta| meta.changes)
-        .map(|changes| changes > 0)
         .ok_or_else(|| {
             Error::RustError("D1 returned no change count for a guarded write".to_owned())
         })

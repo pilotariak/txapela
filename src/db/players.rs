@@ -75,6 +75,21 @@ pub(crate) fn select_in_pools(db: &D1Database, keys: &[JsValue]) -> Result<D1Pre
     )
 }
 
+/// The public fields of the players of the teams whose matches hold a slot of a tournament, by
+/// team number then position. The calendar shows these only, so it never reads a licence or a
+/// contact.
+pub(crate) fn select_placed(db: &D1Database, tournament: &Slug) -> Result<D1PreparedStatement> {
+    statement(
+        db,
+        "SELECT m.number AS number, p.first_name AS first_name, p.last_name AS last_name, \
+         p.club AS club FROM players p JOIN teams m ON m.id = p.team_id \
+         JOIN tournaments t ON t.id = m.tournament_id WHERE t.slug = ? \
+         AND EXISTS (SELECT 1 FROM matches x WHERE x.slot_id IS NOT NULL \
+         AND m.id IN (x.team_a_id, x.team_b_id)) ORDER BY m.number, p.position",
+        &[text(tournament.as_str())],
+    )
+}
+
 /// The players of the selected teams, by team number then position.
 pub(crate) fn select(db: &D1Database, selection: &Selection) -> Result<D1PreparedStatement> {
     selection.statement(

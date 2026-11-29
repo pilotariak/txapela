@@ -7,6 +7,11 @@
 //! The INTEGER PRIMARY KEY of a match never leaves D1: statements find a match by its pool and
 //! its number within the pool. Its two teams reference their places in its pool
 //! (`pool_teams`), so that no match holds a team outside its pool.
+//!
+//! A match holds a slot through `slot_id`, whose unique index keeps one match per slot. A new
+//! match is inserted without a slot, and the writes of the slot of a match ([`place`],
+//! [`unplace`]) carry the guard of the pools at the revision the route read: a draw or a move
+//! that generated the matches again in between makes D1 refuse them.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -14,24 +19,29 @@ use worker::wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Result};
 
 use super::pools::{Requires, chain, guard, series_id};
-use super::{corrupt, int, statement, text, write};
+use super::{corrupt, int, slots, statement, text, write};
 use crate::domain::matches::{Match, MatchState, Side};
 use crate::domain::pool::PoolName;
+use crate::domain::slot::Slot;
 use crate::domain::slug::Slug;
 
-/// A match, with the number of its pool and of its teams.
+/// A match, with the number of its pool and of its teams, and its slot: the number of its
+/// court, its date and its time, all `NULL` until it is placed.
 #[derive(Deserialize)]
 pub(crate) struct Row {
-    pool: i64,
-    phase: String,
-    number: i64,
-    round: i64,
-    team_a: i64,
-    team_b: i64,
-    state: String,
-    score_a: Option<i64>,
-    score_b: Option<i64>,
-    forfeit: Option<String>,
+    pub(super) pool: i64,
+    pub(super) phase: String,
+    pub(super) number: i64,
+    pub(super) round: i64,
+    pub(super) team_a: i64,
+    pub(super) team_b: i64,
+    pub(super) state: String,
+    pub(super) score_a: Option<i64>,
+    pub(super) score_b: Option<i64>,
+    pub(super) forfeit: Option<String>,
+    pub(super) court: Option<i64>,
+    pub(super) slot_date: Option<String>,
+    pub(super) slot_time: Option<String>,
 }
 
 impl TryFrom<Row> for Match {
@@ -58,21 +68,28 @@ impl TryFrom<Row> for Match {
             teams: [row.team_a, row.team_b],
             state: MatchState::from_columns(&row.state, score, forfeit)
                 .ok_or_else(|| corrupt("matches.state"))?,
+            slot: slots::read(
+                row.court,
+                row.slot_date.as_deref(),
+                row.slot_time.as_deref(),
+            )?,
         })
     }
 }
 
 /// The matches of the pools of a series (`keys`: the slugs of the tournament and the series), by
-/// pool then number.
+/// pool then number, each with its slot.
 pub(crate) fn select(db: &D1Database, keys: &[JsValue]) -> Result<D1PreparedStatement> {
     statement(
         db,
         "SELECT p.number AS pool, x.phase AS phase, x.number AS number, x.round AS round, \
          a.number AS team_a, b.number AS team_b, x.state AS state, x.score_a AS score_a, \
-         x.score_b AS score_b, x.forfeit AS forfeit \
+         x.score_b AS score_b, x.forfeit AS forfeit, c.position AS court, \
+         sl.date AS slot_date, sl.time AS slot_time \
          FROM matches x JOIN pools p ON p.id = x.pool_id \
          JOIN teams a ON a.id = x.team_a_id JOIN teams b ON b.id = x.team_b_id \
          JOIN series s ON s.id = x.series_id JOIN tournaments t ON t.id = s.tournament_id \
+         LEFT JOIN slots sl ON sl.id = x.slot_id LEFT JOIN courts c ON c.id = sl.court_id \
          WHERE t.slug = ? AND s.slug = ? ORDER BY p.number, x.number",
         keys,
     )
@@ -81,7 +98,8 @@ pub(crate) fn select(db: &D1Database, keys: &[JsValue]) -> Result<D1PreparedStat
 /// Inserts scheduled matches in the pools of the series `ids` selects, rows
 /// `[pool, phase, number, round, team a, team b]` read with `json_each`. Each team is found in
 /// the pool of its match: a team outside it inserts no row, and the foreign keys of `matches`
-/// refuse it too.
+/// refuse it too. A new match has no slot, whatever `games` holds: a draw or a move leaves its
+/// matches to be placed again.
 pub(crate) fn insert(
     db: &D1Database,
     ids: &str,
@@ -181,6 +199,83 @@ pub(crate) async fn record(
              AND team_b_id = (SELECT m.id FROM teams m WHERE m.series_id = matches.series_id \
              AND m.number = ?)"
         ),
+        &bound,
+    )?)
+    .await
+}
+
+/// `pool_id = (…) AND number = ?`: the match of a number in a pool of the series `ids` selects,
+/// and its parameters after `values`.
+fn this_match(ids: &str, values: &[JsValue], game: &Match) -> (String, Vec<JsValue>) {
+    (
+        format!(
+            "pool_id = (SELECT p.id FROM pools p WHERE p.series_id IN ({ids}) AND p.number = ?) \
+             AND number = ?"
+        ),
+        chain(values, [int(game.pool.number()), int(game.number)]),
+    )
+}
+
+/// Places a match on a slot of its tournament, or moves it there from its slot, while the
+/// tournament is `pools`, the pools of the series are at `revision`, and the slot exists and
+/// holds no other match: `false` when not, and nothing is written. A match already on this slot
+/// stays there. The unique index of `matches.slot_id` refuses a second match on the slot too.
+pub(crate) async fn place(
+    db: &D1Database,
+    tournament: &Slug,
+    series: &Slug,
+    revision: i64,
+    game: &Match,
+    slot: Slot,
+) -> Result<bool> {
+    let guard = guard(
+        series,
+        Requires {
+            no_results: false,
+            revision: Some(revision),
+        },
+    );
+    let (ids, values) = series_id(&guard, tournament, series);
+    let (target, mut bound) = slots::select_id(tournament, slot);
+    let (matched, match_values) = this_match(&ids, &values, game);
+    bound.extend(match_values);
+    // A slot that no longer exists would set slot_id to NULL: EXISTS keeps the match where it is.
+    write(statement(
+        db,
+        &format!(
+            "WITH target (id) AS ({target}) \
+             UPDATE matches SET slot_id = (SELECT id FROM target) WHERE {matched} \
+             AND EXISTS (SELECT 1 FROM target) \
+             AND NOT EXISTS (SELECT 1 FROM matches o JOIN target ON o.slot_id = target.id \
+             WHERE o.id <> matches.id)"
+        ),
+        &bound,
+    )?)
+    .await
+}
+
+/// Removes a match from its slot, while the tournament is `pools` and the pools of the series
+/// are at `revision`: `false` when not, and nothing is written. A match without a slot stays
+/// without one. It stays `scheduled`: postponing a match is #22.
+pub(crate) async fn unplace(
+    db: &D1Database,
+    tournament: &Slug,
+    series: &Slug,
+    revision: i64,
+    game: &Match,
+) -> Result<bool> {
+    let guard = guard(
+        series,
+        Requires {
+            no_results: false,
+            revision: Some(revision),
+        },
+    );
+    let (ids, values) = series_id(&guard, tournament, series);
+    let (matched, bound) = this_match(&ids, &values, game);
+    write(statement(
+        db,
+        &format!("UPDATE matches SET slot_id = NULL WHERE {matched}"),
         &bound,
     )?)
     .await

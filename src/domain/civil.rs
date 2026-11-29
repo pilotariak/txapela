@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Civil dates as text: `YYYY-MM-DD`, as stored in D1 and sent in bodies. They are dates in
-//! Europe/Paris, without a time of day: times come with the calendar (#9).
+//! Europe/Paris, without a time of day: the time of a slot is its own type (`slot.rs`).
 //!
 //! No function here reads a clock: the routes read the Worker's and pass the instant in.
 
@@ -21,8 +21,8 @@ pub(crate) fn paris_date(unix_milliseconds: i64) -> Option<Date> {
     Some(instant.to_zoned_datetime(PARIS.clone()).date())
 }
 
-/// The two-digit number at `bytes[at..at + 2]`.
-fn two_digits(bytes: &[u8], at: usize) -> Option<i8> {
+/// The two-digit number at `bytes[at..at + 2]`: ASCII digits only.
+pub(crate) fn two_digits(bytes: &[u8], at: usize) -> Option<i8> {
     let tens = bytes.get(at).filter(|b| b.is_ascii_digit())?;
     let units = bytes.get(at + 1).filter(|b| b.is_ascii_digit())?;
     i8::try_from((tens - b'0') * 10 + (units - b'0')).ok()
