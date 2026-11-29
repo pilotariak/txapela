@@ -89,8 +89,9 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
-    /// The matches of the pool, all scheduled: every team against every other one once, in the
-    /// rounds of the circle method over the seed order, numbered from 1 within the pool.
+    /// The matches of the pool, all scheduled and without a slot: every team against every other
+    /// one once, in the rounds of the circle method over the seed order, numbered from 1 within
+    /// the pool.
     pub(crate) fn matches(&self) -> Vec<Match> {
         pairings(self.teams.len())
             .into_iter()
@@ -102,6 +103,7 @@ impl Pool {
                 round: pairing.round,
                 teams: [self.teams[pairing.a].number, self.teams[pairing.b].number],
                 state: MatchState::Scheduled,
+                slot: None,
             })
             .collect()
     }

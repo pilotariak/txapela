@@ -23,6 +23,10 @@ matches on the courts, final phase and public results.
   of 4 to 6 teams, in snake order of their seeds and away from the teams of their club when the draw can, moves a team
   until the first result, and records and corrects scores and forfeits (the target score to 0); every pool plays a
   round robin, and anyone reads the pools, the matches and the standings, computed from the matches on every read
+- Calendar: once the tournament has left draft, an organizer defines the slots of its courts (a date range, days of
+  the week and times per court, or one slot at a time), then places each pool match on a free slot, moves it, or
+  removes it from its slot; a slot holds one match at most, and a new draw or a move leaves the new matches without a
+  slot; anyone reads the calendar, grouped by ISO week, in Europe/Paris
 - OpenAPI 3.1 contract in [`openapi.json`](openapi.json), checked against the code by `cargo test` and against the base
   branch by `oasdiff breaking` in CI, and served unchanged at
   [`https://txapela.pilotariak.com/api/v1/openapi.json`](https://txapela.pilotariak.com/api/v1/openapi.json)
@@ -58,12 +62,18 @@ matches on the courts, final phase and public results.
 | `GET`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match`        | public    |
 | `PUT`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/result` | organizer |
 | `GET`    | `/api/v1/tournaments/:slug/series/:series/standings`                         | public    |
+| `PUT`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`   | organizer |
+| `DELETE` | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`   | organizer |
+| `POST`   | `/api/v1/tournaments/:slug/slots`                                            | organizer |
+| `PUT`    | `/api/v1/tournaments/:slug/slots/:court/:date/:time`                         | organizer |
+| `DELETE` | `/api/v1/tournaments/:slug/slots/:court/:date/:time`                         | organizer |
+| `GET`    | `/api/v1/tournaments/:slug/calendar`                                         | public    |
 
 Organizer routes take `Authorization: Bearer <token>`. Until organizer authentication is settled
 ([#5](https://github.com/pilotariak/txapela/issues/5)), txapela compares the SHA-256 of the token with the
 `ORGANIZER_TOKEN_SHA256` Worker secret, and answers 401 when the secret is missing. A draft tournament, with its series
 and teams, is seen only with the token, and so are the licence numbers and contacts of players, which the pools,
-matches and standings never show. See
+matches, standings and calendar never show. See
 [`openapi.json`](openapi.json) for the bodies and errors, and [AGENTS.md](AGENTS.md) for the rules. The Worker serves
 that contract, the committed file unchanged, at `GET /api/v1/openapi.json`, without a token: point an OpenAPI tool
 (Bruno, Postman, Scalar, openapi-typescript) at `https://txapela.pilotariak.com/api/v1/openapi.json`.

@@ -3,7 +3,7 @@
 
 // The DB binding of wrangler.toml and the migrations of database/migrations/, in Miniflare: the
 // tables they create, the foreign keys D1 enforces, and the cascade from a tournament to its
-// courts, specialties, series, teams, players, pools, pool teams and matches.
+// courts, slots, specialties, series, teams, players, pools, pool teams and matches.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -14,6 +14,7 @@ import { applyMigrations, startWorker } from "./worker.mjs";
 const BY_TOURNAMENT = {
   tournaments: "SELECT count(*) AS n FROM tournaments WHERE id = ?",
   courts: "SELECT count(*) AS n FROM courts WHERE tournament_id = ?",
+  slots: "SELECT count(*) AS n FROM slots WHERE court_id IN (SELECT id FROM courts WHERE tournament_id = ?)",
   tournament_specialties: "SELECT count(*) AS n FROM tournament_specialties WHERE tournament_id = ?",
   series: "SELECT count(*) AS n FROM series WHERE tournament_id = ?",
   teams: "SELECT count(*) AS n FROM teams WHERE tournament_id = ?",
@@ -33,7 +34,8 @@ const ORPHANS = {
   pool_teams:
     "SELECT count(*) AS n FROM pool_teams WHERE pool_id NOT IN (SELECT id FROM pools) OR team_id NOT IN (SELECT id FROM teams)",
   matches:
-    "SELECT count(*) AS n FROM matches WHERE series_id NOT IN (SELECT id FROM series) OR pool_id NOT IN (SELECT id FROM pools)",
+    "SELECT count(*) AS n FROM matches WHERE series_id NOT IN (SELECT id FROM series) OR pool_id NOT IN (SELECT id FROM pools) OR slot_id NOT IN (SELECT id FROM slots)",
+  slots: "SELECT count(*) AS n FROM slots WHERE court_id NOT IN (SELECT id FROM courts)",
 };
 
 let mf;
@@ -151,8 +153,24 @@ async function seedMatch(seriesId, poolId, number, teamA, teamB) {
   return meta.last_row_id;
 }
 
-// A tournament with courts, specialties, two series, three teams, and a pool of two teams with
-// their match. Returns its id.
+// A slot of the court at `position` in a tournament. Returns its id.
+async function seedSlot(tournamentId, position, date, time) {
+  const { meta } = await db
+    .prepare(
+      "INSERT INTO slots (court_id, date, time) SELECT id, ?, ? FROM courts WHERE tournament_id = ? AND position = ?",
+    )
+    .bind(date, time, tournamentId, position)
+    .run();
+  return meta.last_row_id;
+}
+
+// Places a match on a slot.
+async function placeOn(matchId, slotId) {
+  await db.prepare("UPDATE matches SET slot_id = ? WHERE id = ?").bind(slotId, matchId).run();
+}
+
+// A tournament with courts, two slots, specialties, two series, three teams, and a pool of two
+// teams with their match, placed on a slot. Returns its id.
 async function seedEverything(slug) {
   const id = await seedTournament(slug);
   const first = await seedSeries(id, "1re-serie", 100);
@@ -163,7 +181,9 @@ async function seedEverything(slug) {
   const pool = await seedPool(first, 1);
   await seedPoolTeam(pool, first, a, 1);
   await seedPoolTeam(pool, first, b, 2);
-  await seedMatch(first, pool, 1, a, b);
+  const match = await seedMatch(first, pool, 1, a, b);
+  await placeOn(match, await seedSlot(id, 1, "2027-04-10", "10:00"));
+  await seedSlot(id, 2, "2027-04-10", "10:00");
   return id;
 }
 
@@ -184,10 +204,12 @@ test("the migrations create every table of the schema", async () => {
   assert.deepEqual(
     await tables(),
     Object.keys(BY_TOURNAMENT).sort(),
-    "tournaments, courts, tournament_specialties, series, teams, players, pools, pool_teams, matches",
+    "tournaments, courts, slots, tournament_specialties, series, teams, players, pools, pool_teams, matches",
   );
   const column = await db.prepare("SELECT pools_revision FROM series LIMIT 0").all();
   assert.ok(column.success, "series has the revision of its pools");
+  const slot = await db.prepare("SELECT slot_id FROM matches LIMIT 0").all();
+  assert.ok(slot.success, "a match has its slot");
 });
 
 test("D1 enforces foreign keys and the unique keys of tournaments", async () => {
@@ -313,7 +335,52 @@ test("D1 enforces the foreign keys and unique keys of pools, pool teams and matc
   assert.equal((await db.prepare("SELECT count(*) AS n FROM pool_teams WHERE pool_id = ?").bind(second).first()).n, 1, "the other pool stays");
 });
 
-test("deleting a tournament deletes its courts, specialties, series, teams, players, pools and matches, and only them", async () => {
+test("D1 keeps one match per slot, and a slot that holds a match", async () => {
+  const id = await seedTournament("slots-keys");
+  const series = await seedSeries(id, "1re-serie", 100);
+  const [a, b, c] = [await seedTeam(id, series, 101), await seedTeam(id, series, 102), await seedTeam(id, series, 103)];
+  const pool = await seedPool(series, 1);
+  await seedPoolTeam(pool, series, a, 1);
+  await seedPoolTeam(pool, series, b, 2);
+  await seedPoolTeam(pool, series, c, 3);
+  const first = await seedMatch(series, pool, 1, a, b);
+  const second = await seedMatch(series, pool, 2, a, c);
+
+  await assert.rejects(
+    db.prepare("INSERT INTO slots (court_id, date, time) VALUES (999999, '2027-04-10', '10:00')").run(),
+    /FOREIGN KEY constraint failed/,
+    "a slot needs its court",
+  );
+  const slot = await seedSlot(id, 1, "2027-04-10", "10:00");
+  await assert.rejects(
+    seedSlot(id, 1, "2027-04-10", "10:00"),
+    /UNIQUE constraint failed: slots.court_id, slots.date, slots.time/,
+    "one slot per court, date and time",
+  );
+  const other = await seedSlot(id, 2, "2027-04-10", "10:00");
+
+  const slotOf = async (match) => (await db.prepare("SELECT slot_id FROM matches WHERE id = ?").bind(match).first()).slot_id;
+  assert.equal(await slotOf(first), null, "a new match has no slot");
+  await assert.rejects(placeOn(first, 999999), /FOREIGN KEY constraint failed/, "a match goes on a slot that exists");
+  await placeOn(first, slot);
+  await assert.rejects(placeOn(second, slot), /UNIQUE constraint failed: matches.slot_id/, "a slot holds one match at most");
+  await placeOn(second, other);
+  assert.deepEqual([await slotOf(first), await slotOf(second)], [slot, other], "two matches of a team on two courts at once");
+  await assert.rejects(
+    db.prepare("DELETE FROM slots WHERE id = ?").bind(slot).run(),
+    /FOREIGN KEY constraint failed/,
+    "a slot that holds a match is not deleted",
+  );
+
+  await db.prepare("DELETE FROM pools WHERE id = ?").bind(pool).run();
+  const left = await db.prepare("SELECT count(*) AS n FROM slots WHERE id IN (?, ?)").bind(slot, other).first();
+  assert.equal(left.n, 2, "deleting the matches of a pool leaves their slots");
+  const held = await db.prepare("SELECT count(*) AS n FROM matches WHERE slot_id IN (?, ?)").bind(slot, other).first();
+  assert.equal(held.n, 0, "and frees them");
+  await db.prepare("DELETE FROM slots WHERE id = ?").bind(slot).run();
+});
+
+test("deleting a tournament deletes its courts, slots, specialties, series, teams, players, pools and matches, and only them", async () => {
   const deleted = await seedEverything("cascade-deleted");
   const kept = await seedEverything("cascade-kept");
   const before = await rowsOf(deleted);
@@ -322,6 +389,7 @@ test("deleting a tournament deletes its courts, specialties, series, teams, play
     {
       tournaments: 1,
       courts: 2,
+      slots: 2,
       tournament_specialties: 2,
       series: 2,
       teams: 3,
@@ -341,6 +409,7 @@ test("deleting a tournament deletes its courts, specialties, series, teams, play
     {
       tournaments: 0,
       courts: 0,
+      slots: 0,
       tournament_specialties: 0,
       series: 0,
       teams: 0,

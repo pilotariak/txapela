@@ -2,15 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Matches: `GET /tournaments/:slug/series/:series/matches`,
-//! `GET /tournaments/:slug/series/:series/pools/:pool/matches/:match` and
-//! `PUT /tournaments/:slug/series/:series/pools/:pool/matches/:match/result`.
+//! `GET /tournaments/:slug/series/:series/pools/:pool/matches/:match`,
+//! `PUT /tournaments/:slug/series/:series/pools/:pool/matches/:match/result`, and `PUT` and
+//! `DELETE /tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`.
 //!
-//! The draw generates the matches of each pool. The organizer records a result while the
-//! tournament is `pools`, and records it again to correct it. Reads are public, but the matches
-//! of a draft tournament answer 404 without the organizer token, like the tournament. A match
-//! shows the public view of its teams to every caller. Checks come in this order: 401, then 404,
-//! then the body (422), then the rules of `domain`: the status (409 `not-in-pools`), then the
-//! teams and the score (422).
+//! The draw generates the matches of each pool, without a slot. The organizer records a result
+//! while the tournament is `pools`, and records it again to correct it. In the same status, the
+//! organizer places a match on a slot of the tournament (`slots.rs`), moves it to another one,
+//! or removes it from its slot: it then waits for a date, still `scheduled`. Reads are public,
+//! but the matches of a draft tournament answer 404 without the organizer token, like the
+//! tournament. A match shows the public view of its teams to every caller, and its slot when it
+//! has one. Checks come in this order: 401, then 404, then the body (422), then the rules of
+//! `domain`: the status (409 `not-in-pools`), then the teams and the score, or the slot (422),
+//! then the match the slot holds (409 `slot-taken`).
 
 use std::collections::HashMap;
 
@@ -22,6 +26,7 @@ use super::auth;
 use super::pools::{TeamSummary, summary};
 use super::problem::{ApiResult, Problem, ProblemType};
 use super::series::find as find_series;
+use super::slots::{Slot, slot_view};
 use super::tournaments::{stored, visible};
 use super::{
     ATTEMPTS, database, from_value, json, match_param, pool_param, read_value, refusal,
@@ -29,16 +34,18 @@ use super::{
 };
 use crate::db;
 use crate::db::pools::Drawn;
+use crate::domain::civil::parse_date;
 use crate::domain::matches::{Match as DomainMatch, MatchState as DomainState};
 use crate::domain::player::Player;
 use crate::domain::pool::PoolName;
 use crate::domain::score::{self, Entered, ResultEntry};
+use crate::domain::slot::{self as slots, Held, Slot as DomainSlot, TimeOfDay};
 
 /// `phase`: the part of the tournament a match belongs to, as Frontis's `phase`. The pools play
 /// `pool`; the final phase (#10) adds values, so clients read the list as open.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
-pub(super) struct MatchPhase(&'static str);
+pub(super) struct MatchPhase(pub(super) &'static str);
 
 #[cfg(test)]
 impl utoipa::PartialSchema for MatchPhase {
@@ -54,11 +61,11 @@ impl utoipa::PartialSchema for MatchPhase {
 #[cfg(test)]
 impl utoipa::ToSchema for MatchPhase {}
 
-/// `state`: where a match stands. The calendar (#9) sets `postponed`; clients read the list as
-/// open.
+/// `state`: where a match stands. Postponing a match (#22) sets `postponed`; clients read the list
+/// as open.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
-pub(super) struct MatchState(&'static str);
+pub(super) struct MatchState(pub(super) &'static str);
 
 #[cfg(test)]
 impl utoipa::PartialSchema for MatchState {
@@ -121,10 +128,20 @@ pub(super) struct Match {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, schema(nullable = false))]
     forfeited_by: Option<i64>,
+    /// Where and when it is played. Absent until the organizer places it: the date is still to
+    /// set ("date à définir").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schema(nullable = false))]
+    slot: Option<Slot>,
 }
 
-fn view(game: &DomainMatch, players: &HashMap<i64, Vec<Player>>) -> Match {
-    Match {
+/// The view of a match, with the names of the `courts` of its tournament for its slot.
+fn view(
+    game: &DomainMatch,
+    players: &HashMap<i64, Vec<Player>>,
+    courts: &[String],
+) -> ApiResult<Match> {
+    Ok(Match {
         phase: MatchPhase(game.phase.as_str()),
         pool: game.pool.to_string(),
         number: game.number,
@@ -137,7 +154,8 @@ fn view(game: &DomainMatch, players: &HashMap<i64, Vec<Player>>) -> Match {
         state: MatchState(game.state.as_str()),
         score: game.state.score().map(Vec::from),
         forfeited_by: game.state.forfeit().map(|side| game.teams[side.index()]),
-    }
+        slot: game.slot.map(|slot| slot_view(slot, courts)).transpose()?,
+    })
 }
 
 /// `GET /tournaments/:slug/series/:series/matches`.
@@ -170,7 +188,7 @@ pub(super) async fn list(req: Request, ctx: RouteContext<()>) -> ApiResult<Respo
     let viewer = auth::viewer(&req, &ctx.env)?;
     let slug = slug_param(&ctx)?;
     let db = database(&ctx.env)?;
-    visible(&db, &slug, viewer).await?;
+    let tournament = visible(&db, &slug, viewer).await?;
     let key = series_param(&ctx)?;
     find_series(&db, &slug, &key).await?;
     let drawn = db::pools::load(&db, &slug, &key).await?;
@@ -181,8 +199,8 @@ pub(super) async fn list(req: Request, ctx: RouteContext<()>) -> ApiResult<Respo
                 .pools
                 .matches
                 .iter()
-                .map(|game| view(game, &drawn.players))
-                .collect(),
+                .map(|game| view(game, &drawn.players, &tournament.courts))
+                .collect::<ApiResult<Vec<_>>>()?,
         },
     )
 }
@@ -219,13 +237,20 @@ pub(super) async fn get(req: Request, ctx: RouteContext<()>) -> ApiResult<Respon
     let viewer = auth::viewer(&req, &ctx.env)?;
     let slug = slug_param(&ctx)?;
     let db = database(&ctx.env)?;
-    visible(&db, &slug, viewer).await?;
+    let tournament = visible(&db, &slug, viewer).await?;
     let key = series_param(&ctx)?;
     find_series(&db, &slug, &key).await?;
     let pool = pool_param(&ctx)?;
     let number = match_param(&ctx)?;
     let drawn = db::pools::load(&db, &slug, &key).await?;
-    json(200, &view(find(&drawn, pool, number)?, &drawn.players))
+    json(
+        200,
+        &view(
+            find(&drawn, pool, number)?,
+            &drawn.players,
+            &tournament.courts,
+        )?,
+    )
 }
 
 /// `PUT /tournaments/:slug/series/:series/pools/:pool/matches/:match/result`: the two teams of
@@ -323,7 +348,155 @@ pub(super) async fn record(mut req: Request, ctx: RouteContext<()>) -> ApiResult
                 state,
                 ..game.clone()
             };
-            return json(200, &view(&after, &drawn.players));
+            return json(200, &view(&after, &drawn.players, &tournament.courts)?);
+        }
+    }
+    Err(refusal(Ok(())))
+}
+
+/// `PUT /tournaments/:slug/series/:series/pools/:pool/matches/:match/slot`: a slot of the
+/// tournament.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub(super) struct MatchSlot {
+    /// The number of a court of the tournament: its place in its courts, from 1.
+    #[cfg_attr(test, schema(minimum = 1, example = 1))]
+    court: i64,
+    /// `YYYY-MM-DD`, Europe/Paris.
+    #[cfg_attr(test, schema(format = Date, example = "2027-04-10"))]
+    date: String,
+    /// `HH:MM`, Europe/Paris.
+    #[cfg_attr(test, schema(example = "10:00"))]
+    time: String,
+}
+
+/// The slot of a body: 422 unless its date and time have their form. Whether the tournament has
+/// it is a rule of `domain`, checked after the status.
+fn slot_entry(value: Value) -> ApiResult<DomainSlot> {
+    let body: MatchSlot = from_value(value)?;
+    Ok(DomainSlot {
+        date: parse_date(&body.date)
+            .ok_or_else(|| Problem::invalid("date: is a date YYYY-MM-DD"))?,
+        time: TimeOfDay::parse(&body.time)
+            .ok_or_else(|| Problem::invalid("time: is a time HH:MM from 00:00 to 23:59"))?,
+        court: body.court,
+    })
+}
+
+/// Place a match on a slot of the tournament, or move it there from its slot (organizer), while
+/// the tournament is `pools`. The slot holds no other match: a slot holds one match at most. A
+/// team may play two matches at the same date and time on two courts: no rule checks it yet. A
+/// new draw or a move of a team generates the matches of its pools again, without a slot.
+#[cfg_attr(test, utoipa::path(
+    put,
+    path = "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/slot",
+    operation_id = "placeMatch",
+    tag = "calendar",
+    params(
+        ("slug" = String, Path, description = "Tournament slug"),
+        ("series" = String, Path, description = "Series slug"),
+        ("pool" = String, Path, description = "Pool name: A, B, C…"),
+        ("match" = i64, Path, description = "Match number within the pool"),
+    ),
+    request_body = MatchSlot,
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The match on its slot", body = Match),
+        (status = 401, response = super::problem::responses::Unauthorized),
+        (status = 404, response = super::problem::responses::NotFound),
+        (status = 409, response = super::problem::responses::SlotsConflict),
+        (status = 422, response = super::problem::responses::Unprocessable),
+    )
+))]
+pub(super) async fn place(mut req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    auth::organizer(&req, &ctx.env)?;
+    let slug = slug_param(&ctx)?;
+    let db = database(&ctx.env)?;
+    let mut tournament = stored(&db, &slug).await?;
+    let key = series_param(&ctx)?;
+    find_series(&db, &slug, &key).await?;
+    let pool = pool_param(&ctx)?;
+    let number = match_param(&ctx)?;
+    let mut drawn = db::pools::load(&db, &slug, &key).await?;
+    find(&drawn, pool, number)?;
+    let slot = slot_entry(read_value(&mut req).await?)?;
+    let held = Held {
+        series: key.clone(),
+        pool,
+        number,
+    };
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            tournament = stored(&db, &slug).await?;
+            drawn = db::pools::load(&db, &slug, &key).await?;
+        }
+        let game = find(&drawn, pool, number)?;
+        let occupancy = db::slots::occupancy(&db, &slug, slot).await?;
+        slots::check_placement(tournament.status, occupancy.as_ref(), &held)?;
+        // Refused when a draw or a move generated the matches again, or another match took the
+        // slot, or the slot went, in between: the next attempt reads which.
+        match db::matches::place(&db, &slug, &key, drawn.pools.revision, game, slot).await {
+            Ok(true) => {
+                let after = DomainMatch {
+                    slot: Some(slot),
+                    ..game.clone()
+                };
+                return json(200, &view(&after, &drawn.players, &tournament.courts)?);
+            }
+            Ok(false) => {}
+            Err(error) if db::is_unique_violation(&error, "matches.slot_id") => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(refusal(Ok(())))
+}
+
+/// Remove a match from its slot (organizer), while the tournament is `pools`: the match stays
+/// `scheduled`, its date to set, and the slot is free. A match without a slot stays without one.
+#[cfg_attr(test, utoipa::path(
+    delete,
+    path = "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/slot",
+    operation_id = "unplaceMatch",
+    tag = "calendar",
+    params(
+        ("slug" = String, Path, description = "Tournament slug"),
+        ("series" = String, Path, description = "Series slug"),
+        ("pool" = String, Path, description = "Pool name: A, B, C…"),
+        ("match" = i64, Path, description = "Match number within the pool"),
+    ),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The match without a slot", body = Match),
+        (status = 401, response = super::problem::responses::Unauthorized),
+        (status = 404, response = super::problem::responses::NotFound),
+        (status = 409, response = super::problem::responses::SlotsConflict),
+    )
+))]
+pub(super) async fn unplace(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    auth::organizer(&req, &ctx.env)?;
+    let slug = slug_param(&ctx)?;
+    let db = database(&ctx.env)?;
+    let mut tournament = stored(&db, &slug).await?;
+    let key = series_param(&ctx)?;
+    find_series(&db, &slug, &key).await?;
+    let pool = pool_param(&ctx)?;
+    let number = match_param(&ctx)?;
+    let mut drawn = db::pools::load(&db, &slug, &key).await?;
+    find(&drawn, pool, number)?;
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            tournament = stored(&db, &slug).await?;
+            drawn = db::pools::load(&db, &slug, &key).await?;
+        }
+        let game = find(&drawn, pool, number)?;
+        slots::check_unplacement(tournament.status)?;
+        if db::matches::unplace(&db, &slug, &key, drawn.pools.revision, game).await? {
+            let after = DomainMatch {
+                slot: None,
+                ..game.clone()
+            };
+            return json(200, &view(&after, &drawn.players, &tournament.courts)?);
         }
     }
     Err(refusal(Ok(())))

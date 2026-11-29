@@ -18,7 +18,7 @@ use utoipa::{Modify, OpenApi};
 
 use super::problem::responses::{
     Conflict, ExtensibleProblemDocument, NotFound, PoolsConflict, SeriesAndTeamsConflict,
-    Unauthorized, Unprocessable,
+    SlotsConflict, Unauthorized, Unprocessable,
 };
 use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
 
@@ -33,8 +33,8 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
             write with a bearer token; reads are public, and a draft tournament, with its series \
             and teams, is seen only with the organizer token. The licence numbers and contacts \
             of players are for the organizer only. Errors are RFC 9457 problem details with a \
-            stable type. Dates are civil dates YYYY-MM-DD in Europe/Paris. Every API response \
-            sends Cache-Control: private, no-store.",
+            stable type. Dates are civil dates YYYY-MM-DD and times HH:MM, in Europe/Paris. \
+            Every API response sends Cache-Control: private, no-store.",
         license(name = "Apache-2.0", identifier = "Apache-2.0"),
     ),
     servers((url = "https://txapela.pilotariak.com")),
@@ -64,6 +64,12 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
         super::matches::record,
         super::standings::get,
         super::standings::tiebreak,
+        super::slots::define,
+        super::slots::add,
+        super::slots::remove,
+        super::matches::place,
+        super::matches::unplace,
+        super::calendar::get,
     ),
     components(
         schemas(
@@ -78,7 +84,8 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
             Conflict,
             Unprocessable,
             SeriesAndTeamsConflict,
-            PoolsConflict
+            PoolsConflict,
+            SlotsConflict
         ),
     ),
     modifiers(&SecuritySchemes),
@@ -95,6 +102,8 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
             organizer records"),
         (name = "standings", description = "The standings of each pool, computed from its \
             matches on every read"),
+        (name = "calendar", description = "The slots of the courts, the matches placed on them, \
+            and the calendar by ISO week"),
     ),
 )]
 struct ApiDoc;
@@ -168,9 +177,10 @@ mod tests {
             .map(|path| path.as_object().expect("should be an object").len())
             .sum();
         assert_eq!(
-            operations, 25,
+            operations, 31,
             "the health route, the contract route, the 5 routes of each of tournaments, series \
-             and teams, 3 of pools, 3 of matches and 2 of standings"
+             and teams, 3 of pools, 3 of matches, 2 of standings, 3 of slots, 2 of the slot of \
+             a match and the calendar"
         );
     }
 
@@ -224,6 +234,23 @@ mod tests {
                 "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/result",
                 "put",
             ),
+            (
+                "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/slot",
+                "put",
+            ),
+            (
+                "/api/v1/tournaments/{slug}/series/{series}/pools/{pool}/matches/{match}/slot",
+                "delete",
+            ),
+            ("/api/v1/tournaments/{slug}/slots", "post"),
+            (
+                "/api/v1/tournaments/{slug}/slots/{court}/{date}/{time}",
+                "put",
+            ),
+            (
+                "/api/v1/tournaments/{slug}/slots/{court}/{date}/{time}",
+                "delete",
+            ),
         ] {
             assert_eq!(
                 security(path, method),
@@ -248,6 +275,7 @@ mod tests {
                 "/api/v1/tournaments/{slug}/series/{series}/standings",
                 "get",
             ),
+            ("/api/v1/tournaments/{slug}/calendar", "get"),
         ] {
             assert_eq!(
                 security(path, method),
@@ -287,7 +315,12 @@ mod tests {
         for (path, item) in document["paths"].as_object().expect("should have paths") {
             for (method, operation) in item.as_object().expect("should be an object") {
                 let conflict = operation["responses"]["409"]["$ref"].as_str();
-                if pools_routes.iter().any(|route| path.contains(route)) {
+                if path.contains("/slot") {
+                    assert!(
+                        conflict.is_some_and(|r| r.ends_with("/SlotsConflict")),
+                        "{method} {path}: its 409 lists the open types"
+                    );
+                } else if pools_routes.iter().any(|route| path.contains(route)) {
                     assert!(
                         conflict.is_none_or(|r| r.ends_with("/PoolsConflict")),
                         "{method} {path}: its 409 lists the open types"
@@ -311,6 +344,17 @@ mod tests {
             "#/components/schemas/ExtensibleProblemDocument",
             "the 409 of the pools routes refers to the open list"
         );
+        assert_eq!(
+            document["components"]["responses"]["SlotsConflict"]["content"]["application/problem+json"]
+                ["schema"]["$ref"],
+            "#/components/schemas/ExtensibleProblemDocument",
+            "the 409 of the slots routes refers to the open list"
+        );
+        let calendar = &document["paths"]["/api/v1/tournaments/{slug}/calendar"]["get"];
+        assert!(
+            calendar["responses"]["409"].is_null(),
+            "the calendar is a read: no conflict"
+        );
     }
 
     #[test]
@@ -327,7 +371,7 @@ mod tests {
         ] {
             assert_eq!(
                 schemas[schema]["x-extensible-enum"], values,
-                "{schema}: the final phase (#10) and the calendar (#9) add values"
+                "{schema}: the final phase (#10) and the postponement of a match (#22) add values"
             );
             assert!(
                 schemas[schema].get("enum").is_none(),

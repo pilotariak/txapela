@@ -268,6 +268,33 @@ export function recordResult(call, slug, pool, number, body) {
   return call("PUT", seriesPath(slug, `/pools/${pool}/matches/${number}/result`), { token: ORGANIZER_TOKEN, body });
 }
 
+// A definition of slots for the default tournament: the weekend of Saturday 2027-04-10 (ISO week
+// 2027-W14), court 1 at 10:00 and 14:00, court 2 at 10:00, with `changes` on top.
+export function slotsBody(changes = {}) {
+  return {
+    from: "2027-04-10",
+    to: "2027-04-11",
+    days: ["saturday", "sunday"],
+    courts: [
+      { court: 1, times: ["10:00", "14:00"] },
+      { court: 2, times: ["10:00"] },
+    ],
+    ...changes,
+  };
+}
+
+// Defines slots in a tournament as the organizer, and returns what the definition wrote.
+export async function defineSlots(call, slug, changes = {}) {
+  const res = await call("POST", `/tournaments/${slug}/slots`, { token: ORGANIZER_TOKEN, body: slotsBody(changes) });
+  assert.equal(res.status, 200, `slots defined: ${res.status}`);
+  return res.json();
+}
+
+// Places a match of the series 1re-serie-a on a slot ({ court, date, time }) as the organizer.
+export function placeMatch(call, slug, pool, number, slot) {
+  return call("PUT", seriesPath(slug, `/pools/${pool}/matches/${number}/slot`), { token: ORGANIZER_TOKEN, body: slot });
+}
+
 // Today in Europe/Paris, YYYY-MM-DD: the registration date txapela gives a team.
 export function parisToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());

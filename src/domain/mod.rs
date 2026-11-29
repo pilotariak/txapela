@@ -7,6 +7,7 @@
 //! A rule that depends on the time takes it as an argument: the routes of `api` read the Worker's
 //! clock and pass it in. This module uses neither `api` nor `db`.
 
+pub(crate) mod calendar;
 pub(crate) mod civil;
 pub(crate) mod draw;
 pub(crate) mod matches;
@@ -16,6 +17,7 @@ pub(crate) mod round_robin;
 pub(crate) mod rule;
 pub(crate) mod score;
 pub(crate) mod series;
+pub(crate) mod slot;
 pub(crate) mod slug;
 pub(crate) mod standings;
 pub(crate) mod status;
