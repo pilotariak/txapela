@@ -53,9 +53,10 @@ writes, and the route reads whether D1 applied it. A batch carries the condition
 applies whole or not at all.
 
 When D1 refuses, the route reads the new state and runs the rules of `domain` again to word the problem. The routes of
-the pools, results and placements go further: they read, check and write up to three times, and answer the problem of
-a rule only when the new state breaks it. Their writes also carry `series.pools_revision`, which every draw and move
-increments: a move, a tiebreak or a placement computed from pools that changed meanwhile never lands. The Worker tests named
+the pools, results, placements and brackets go further: they read, check and write up to three times, and answer the
+problem of a rule only when the new state breaks it. Their writes also carry `series.pools_revision`, which every draw
+and move increments: a move, a tiebreak, a placement or a bracket computed from pools that changed meanwhile never
+lands, and the draw or the move removes the bracket of the series in its own batch. The Worker tests named
 `concurrent …` check the rows that concurrent requests leave.
 
 ## The contract
@@ -90,6 +91,10 @@ document, not the code that builds it.
 
 A value from a fixed list (aire, specialty, status, phase, state) is a `TEXT` column without `CHECK`, parsed by a Rust
 enum. Adding a value is a code change. With a `CHECK`, it would be a table rebuild in SQLite.
+
+The bracket of a series follows the same idea: it is JSON in one `TEXT` column, `series.bracket`, which `domain`
+parses and checks. Its templates are data too, a JSON file embedded in the Worker: a new format is a new template, not
+new code.
 
 ## The organizer check
 

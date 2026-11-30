@@ -35,6 +35,8 @@ use super::{
 use crate::db;
 use crate::db::pools::Drawn;
 use crate::domain::civil::parse_date;
+#[cfg(test)]
+use crate::domain::matches::Phase;
 use crate::domain::matches::{Match as DomainMatch, MatchState as DomainState};
 use crate::domain::player::Player;
 use crate::domain::pool::PoolName;
@@ -42,7 +44,7 @@ use crate::domain::score::{self, Entered, ResultEntry};
 use crate::domain::slot::{self as slots, Held, Slot as DomainSlot, TimeOfDay};
 
 /// `phase`: the part of the tournament a match belongs to, as Frontis's `phase`. The pools play
-/// `pool`; the final phase (#10) adds values, so clients read the list as open.
+/// `pool`, a bracket the phases of the final phase (#10); clients read the list as open.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub(super) struct MatchPhase(pub(super) &'static str);
@@ -51,9 +53,10 @@ pub(super) struct MatchPhase(pub(super) &'static str);
 impl utoipa::PartialSchema for MatchPhase {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         extensible_enum(
-            "The part of the tournament a match belongs to. The list grows: a client shows the \
+            "The part of the tournament a match belongs to: pool, then the phases of a bracket, \
+             barrage, quarter_final, semi_final and final. The list grows: a client shows the \
              values it knows and falls back on the raw value for the others.",
-            &["pool"],
+            &Phase::ALL.map(Phase::as_str),
         )
     }
 }

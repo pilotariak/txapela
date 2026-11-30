@@ -25,6 +25,7 @@ fee is paid. Pools, matches, standings and the calendar show the public view of 
 included.
 
 The scheme is case-insensitive, and the token is an RFC 6750 `b64token`. A 401 carries `WWW-Authenticate: Bearer`.
+`GET /api/v1/health`, `GET /api/v1/openapi.json` and `GET /api/v1/bracket-templates` read no `Authorization` header.
 
 ## Requests
 
@@ -53,24 +54,31 @@ The scheme is case-insensitive, and the token is an RFC 6750 `b64token`. A 401 c
 | Number block | A multiple of 100 from 100 to 9900; block 100 holds the numbers 100 to 199               | `100`                    |
 | Pool         | One uppercase letter, A to Z                                                             | `A`                      |
 | Match        | Its number within the pool, from 1                                                       | `1`                      |
+| Bracket key  | 1 to 8 characters, an uppercase letter then uppercase letters or digits                  | `QF1`                    |
+| Template     | A bracket template name, in the form of a slug                                           | `two-pools-of-four`      |
 | Court        | Its position in the tournament's `courts`, from 1                                        | `2`                      |
 | Money        | Integer cents, at least 0                                                                | `2000`                   |
 
 ## Values
 
-| Field                       | Values                                                              |
-| --------------------------- | ------------------------------------------------------------------- |
-| `aire`                      | `fronton`, `mur_a_gauche`, `trinquet`                               |
-| `specialty`                 | `paleta_gomme_creuse`, `paleta_gomme_pleine`                        |
-| `status`                    | `draft`, `registration`, `pools`, `finals`, `finished`              |
-| `ranking`                   | `points_then_goal_average`                                          |
-| team `status`               | `registered`, `withdrawn`                                           |
-| match `phase`               | `pool`; an extensible list (`x-extensible-enum`): expect new values |
-| match `state`               | `scheduled`, `played`, `forfeit`, `postponed`; extensible too       |
-| `days` of a slot definition | `monday` to `sunday`                                                |
+| Field                       | Values                                                           |
+| --------------------------- | ---------------------------------------------------------------- |
+| `aire`                      | `fronton`, `mur_a_gauche`, `trinquet`                            |
+| `specialty`                 | `paleta_gomme_creuse`, `paleta_gomme_pleine`                     |
+| `status`                    | `draft`, `registration`, `pools`, `finals`, `finished`           |
+| `ranking`                   | `points_then_goal_average`                                       |
+| team `status`               | `registered`, `withdrawn`                                        |
+| match `phase`               | `pool`, then a bracket `phase`; extensible (`x-extensible-enum`) |
+| bracket `phase`             | `barrage`, `quarter_final`, `semi_final`, `final`                |
+| match `state`               | `scheduled`, `played`, `forfeit`, `postponed`; extensible too    |
+| `days` of a slot definition | `monday` to `sunday`                                             |
 
 Defaults: points `{"win": 3, "loss": 1, "forfeit": 0}`, ranking `points_then_goal_average`, team `fee_paid` `false`.
-A bulk slot definition holds at most 1000 slots.
+A bulk slot definition holds at most 1000 slots, and a bracket at most 255 matches.
+
+A side of a bracket match is `{"pool": "A", "rank": 1}` or `{"winner_of": "QF1"}`: never a team, and never the loser
+of a match, so a bracket has no third-place match. A problem in a bracket names its place by index, such as
+`matches[3].sides[1].rank`, never by the key, pool or template name sent.
 
 ## Problem types
 
@@ -94,7 +102,7 @@ developers, in English: it names the field and the rule, never a value of the bo
 | `number-taken`        | 409    | Another team of the tournament has this number                                                             |
 | `block-taken`         | 409    | Another series of the tournament has this number block                                                     |
 | `series-has-teams`    | 409    | Deleting a series that has teams, or moving its number block                                               |
-| `not-in-pools`        | 409    | A draw, a move, a tiebreak, a result or a placement while the tournament is not `pools`                    |
+| `not-in-pools`        | 409    | A draw, a move, a tiebreak, a result, a placement or a bracket write while the tournament is not `pools`   |
 | `series-has-results`  | 409    | A draw or a move once the series has a result, played or forfeit                                           |
 | `still-a-draft`       | 409    | A write of the slots while the tournament is a draft, whose courts can still change                        |
 | `slot-taken`          | 409    | Removing a slot that holds a match, or placing a match on a slot that holds another one                    |

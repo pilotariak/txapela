@@ -62,3 +62,12 @@ Paths start with `/api/v1/tournaments/:slug/series/:series`.
 | `PUT`    | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot` | organizer | Place a match on a free slot, or move it there, in pools: the match         |
 | `DELETE` | `/api/v1/tournaments/:slug/series/:series/pools/:pool/matches/:match/slot` | organizer | Remove a match from its slot, in pools: the match, still scheduled          |
 | `GET`    | `/api/v1/tournaments/:slug/calendar`                                       | public    | Every slot by ISO week with its match; `?week=YYYY-Www` keeps one week      |
+
+## Brackets
+
+| Method   | Path                                               | Who       | Description                                                                         |
+| -------- | -------------------------------------------------- | --------- | ----------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/bracket-templates`                        | public    | The bracket templates of txapela, by name, with the pools each one fits; no token   |
+| `GET`    | `/api/v1/tournaments/:slug/series/:series/bracket` | public    | The bracket of a series; empty `matches` until the organizer sets one               |
+| `PUT`    | `/api/v1/tournaments/:slug/series/:series/bracket` | organizer | Set or replace the bracket, from a template or of the organizer's own, in pools     |
+| `DELETE` | `/api/v1/tournaments/:slug/series/:series/bracket` | organizer | Remove the bracket of a series, in pools: 204, also when it has none                |

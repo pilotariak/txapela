@@ -19,6 +19,30 @@
     }
   ],
   "paths": {
+    "/api/v1/bracket-templates": {
+      "get": {
+        "tags": [
+          "brackets"
+        ],
+        "summary": "List the bracket templates that txapela ships, by name, with the pools each one fits. Needs no\ntoken.",
+        "operationId": "listBracketTemplates",
+        "responses": {
+          "200": {
+            "description": "The bracket templates of txapela",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BracketTemplateList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -607,6 +631,171 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tournaments/{slug}/series/{series}/bracket": {
+      "get": {
+        "tags": [
+          "brackets"
+        ],
+        "summary": "The bracket of a series, empty when it has none. The bracket of a draft only with the\norganizer token.",
+        "operationId": "getBracket",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "Series slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bracket of the series, empty matches when it has none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bracket"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "brackets"
+        ],
+        "summary": "Set the bracket of a series, or replace it (organizer), while the tournament is `pools`: a copy\nof a template, or a bracket of the organizer's own, checked against the pools of the series.\nEvery pool sends at least one team. A new draw or a move of a team removes it.",
+        "operationId": "setBracket",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "Series slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBracket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The bracket of the series",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bracket"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/PoolsConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "brackets"
+        ],
+        "summary": "Remove the bracket of a series (organizer), while the tournament is `pools`. A series without\na bracket stays without one.",
+        "operationId": "removeBracket",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Tournament slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "Series slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The series has no bracket"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/PoolsConflict"
           }
         },
         "security": [
@@ -1820,6 +2009,215 @@
           "trinquet"
         ]
       },
+      "Bracket": {
+        "type": "object",
+        "description": "`GET /tournaments/:slug/series/:series/bracket`, and the answer of a `PUT`.",
+        "required": [
+          "matches"
+        ],
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketMatch"
+            },
+            "description": "In the order of the organizer or the template. Empty while the series has no bracket."
+          },
+          "template": {
+            "type": "string",
+            "description": "The template the series copied its bracket from. Absent for a bracket of the organizer's\nown, or when the series has none.",
+            "example": "two-pools-of-four"
+          }
+        }
+      },
+      "BracketMatch": {
+        "type": "object",
+        "description": "A match of a bracket.",
+        "required": [
+          "key",
+          "phase",
+          "sides"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Its key, unique in the bracket: QF1, SF2, B1, F…",
+            "example": "QF1",
+            "pattern": "^[A-Z][A-Z0-9]{0,7}$"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MatchPhase",
+            "description": "`barrage`, `quarter_final`, `semi_final` or `final`."
+          },
+          "sides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketSide"
+            },
+            "description": "Its two sides.",
+            "maxItems": 2,
+            "minItems": 2
+          }
+        }
+      },
+      "BracketMatchEntry": {
+        "type": "object",
+        "description": "A match in a request.",
+        "required": [
+          "key",
+          "phase",
+          "sides"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "1 to 8 characters, an uppercase letter then uppercase letters or digits, unique in the\nbracket.",
+            "example": "QF1",
+            "pattern": "^[A-Z][A-Z0-9]{0,7}$"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/BracketPhase"
+          },
+          "sides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketSideEntry"
+            },
+            "description": "Its two sides.",
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "additionalProperties": false
+      },
+      "BracketPhase": {
+        "type": "string",
+        "description": "The phase of a match of a bracket, in the order a series plays them: never pool.",
+        "enum": [
+          "barrage",
+          "quarter_final",
+          "semi_final",
+          "final"
+        ]
+      },
+      "BracketSide": {
+        "type": "object",
+        "description": "A side of a match of a bracket: `pool` and `rank`, or `winner_of`. Never a team: the\nstandings fill the pool ranks once the pools are played.",
+        "properties": {
+          "pool": {
+            "type": "string",
+            "description": "With `rank`: a pool of the series, A to Z.",
+            "example": "A",
+            "pattern": "^[A-Z]$"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With `pool`: a rank in its standings, from 1.",
+            "example": 1,
+            "minimum": 1
+          },
+          "winner_of": {
+            "type": "string",
+            "description": "The key of an earlier match of the bracket, whose winner plays this match.",
+            "example": "QF1",
+            "pattern": "^[A-Z][A-Z0-9]{0,7}$"
+          }
+        }
+      },
+      "BracketSideEntry": {
+        "type": "object",
+        "description": "A side in a request: give `pool` and `rank`, or `winner_of`.",
+        "properties": {
+          "pool": {
+            "type": "string",
+            "description": "With `rank`: a pool of the series, A to Z.",
+            "example": "A",
+            "pattern": "^[A-Z]$"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With `pool`: a rank in its standings, from 1, that the pool holds. No pool rank comes\ntwice in a bracket.",
+            "example": 1,
+            "minimum": 1
+          },
+          "winner_of": {
+            "type": "string",
+            "description": "The key of another match of the bracket, of an earlier phase (a barrage may take the\nwinner of another barrage): the winner of that match plays this one.",
+            "example": "QF1",
+            "pattern": "^[A-Z][A-Z0-9]{0,7}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BracketTemplate": {
+        "type": "object",
+        "description": "A bracket template of txapela.",
+        "required": [
+          "name",
+          "pools",
+          "matches"
+        ],
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketMatch"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, which `PUT …/bracket` takes.",
+            "example": "two-pools-of-four"
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketTemplatePool"
+            },
+            "description": "The pools it fits, by name, derived from its matches: a series uses it when it has\nexactly these pools, each holding at least `min_teams` teams."
+          }
+        }
+      },
+      "BracketTemplateList": {
+        "type": "object",
+        "description": "`GET /bracket-templates`.",
+        "required": [
+          "templates"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketTemplate"
+            },
+            "description": "By name."
+          }
+        }
+      },
+      "BracketTemplatePool": {
+        "type": "object",
+        "description": "A pool that a template fits.",
+        "required": [
+          "pool",
+          "min_teams"
+        ],
+        "properties": {
+          "min_teams": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The highest rank of the pool that the template takes: the pool holds at least as many\nteams.",
+            "example": 4,
+            "minimum": 1
+          },
+          "pool": {
+            "type": "string",
+            "example": "A",
+            "pattern": "^[A-Z]$"
+          }
+        }
+      },
       "Calendar": {
         "type": "object",
         "description": "`GET /tournaments/:slug/calendar`.",
@@ -2412,9 +2810,13 @@
       },
       "MatchPhase": {
         "type": "string",
-        "description": "The part of the tournament a match belongs to. The list grows: a client shows the values it knows and falls back on the raw value for the others.",
+        "description": "The part of the tournament a match belongs to: pool, then the phases of a bracket, barrage, quarter_final, semi_final and final. The list grows: a client shows the values it knows and falls back on the raw value for the others.",
         "x-extensible-enum": [
-          "pool"
+          "pool",
+          "barrage",
+          "quarter_final",
+          "semi_final",
+          "final"
         ]
       },
       "MatchResult": {
@@ -2897,6 +3299,26 @@
             "description": "By position, then slug."
           }
         }
+      },
+      "SetBracket": {
+        "type": "object",
+        "description": "`PUT /tournaments/:slug/series/:series/bracket`: a template, or matches of the organizer's\nown.",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BracketMatchEntry"
+            },
+            "description": "A bracket of the organizer's own: exactly one match whose phase is `final`, and every\nother match sending its winner to exactly one later match. Every pool of the series sends\nat least one team.",
+            "maxItems": 255
+          },
+          "template": {
+            "type": "string",
+            "description": "The name of a template of `GET /api/v1/bracket-templates`: the series keeps a copy of its\nmatches. Give `template` or `matches`, not both.",
+            "example": "two-pools-of-four"
+          }
+        },
+        "additionalProperties": false
       },
       "Slot": {
         "type": "object",
@@ -3500,7 +3922,7 @@
         }
       },
       "PoolsConflict": {
-        "description": "A draw, a move, a tiebreak or a result that the tournament or the series forbid: the\ntournament is not in its pools, or the series has results.",
+        "description": "A draw, a move, a tiebreak, a result or a write of a bracket that the tournament or the\nseries forbid: the tournament is not in its pools, or the series has results.",
         "content": {
           "application/problem+json": {
             "schema": {
@@ -3602,6 +4024,10 @@
     {
       "name": "calendar",
       "description": "The slots of the courts, the matches placed on them, and the calendar by ISO week"
+    },
+    {
+      "name": "brackets",
+      "description": "The final phase of a series: the bracket templates of txapela, and the bracket of each series, from pool ranks to the final"
     }
   ]
 }

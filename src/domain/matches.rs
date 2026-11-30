@@ -15,17 +15,46 @@ use super::pool::PoolName;
 use super::slot::Slot;
 
 /// `matches.phase`: the part of the tournament a match belongs to, as Frontis's `phase` names it.
-/// The final phase comes with #10.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Declared in the order a series plays them, which the derived order compares: the pools, then
+/// the phases of a bracket (`bracket.rs`), from the barrages to the final.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Phase {
     /// The round robin of a pool.
     Pool,
+    /// A match of the bracket before the quarter-finals, such as ranks 3 to 6 of a pool playing
+    /// for the semi-finals.
+    Barrage,
+    QuarterFinal,
+    SemiFinal,
+    /// The last match of the bracket: its winner wins the series.
+    Final,
 }
 
 impl Phase {
+    /// Every phase, in the order a series plays them.
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Pool,
+        Self::Barrage,
+        Self::QuarterFinal,
+        Self::SemiFinal,
+        Self::Final,
+    ];
+
+    /// The phases of a bracket: every phase but the pools.
+    pub(crate) const BRACKET: [Self; 4] = [
+        Self::Barrage,
+        Self::QuarterFinal,
+        Self::SemiFinal,
+        Self::Final,
+    ];
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Pool => "pool",
+            Self::Barrage => "barrage",
+            Self::QuarterFinal => "quarter_final",
+            Self::SemiFinal => "semi_final",
+            Self::Final => "final",
         }
     }
 }
@@ -34,10 +63,10 @@ impl FromStr for Phase {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, ()> {
-        match s {
-            "pool" => Ok(Self::Pool),
-            _ => Err(()),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|phase| phase.as_str() == s)
+            .ok_or(())
     }
 }
 
@@ -169,14 +198,33 @@ mod tests {
         assert_eq!("pool".parse::<Phase>(), Ok(Phase::Pool), "the pool phase");
         assert_eq!(Phase::Pool.as_str(), "pool", "Frontis's phase name");
         assert_eq!(
-            "final".parse::<Phase>(),
-            Err(()),
-            "the final phase comes with #10"
+            Phase::ALL.map(Phase::as_str),
+            ["pool", "barrage", "quarter_final", "semi_final", "final"],
+            "the stored names, in the order a series plays them"
         );
+        for phase in Phase::ALL {
+            assert_eq!(phase.as_str().parse::<Phase>(), Ok(phase), "{phase:?}");
+        }
+        for name in ["Final", "quarter-final", "third_place", ""] {
+            assert_eq!(name.parse::<Phase>(), Err(()), "{name:?} is no phase");
+        }
         for side in [Side::A, Side::B] {
             assert_eq!(side.as_str().parse::<Side>(), Ok(side), "{side:?}");
         }
         assert_eq!("c".parse::<Side>(), Err(()), "two sides only");
+    }
+
+    #[test]
+    fn phases_compare_in_the_order_a_series_plays_them() {
+        assert!(
+            Phase::ALL.windows(2).all(|pair| pair[0] < pair[1]),
+            "pool, then barrage, quarter_final, semi_final and final"
+        );
+        assert_eq!(
+            &Phase::ALL[1..],
+            &Phase::BRACKET[..],
+            "a bracket plays every phase but the pools"
+        );
     }
 
     #[test]

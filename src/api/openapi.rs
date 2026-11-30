@@ -70,6 +70,10 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
         super::matches::place,
         super::matches::unplace,
         super::calendar::get,
+        super::brackets::templates,
+        super::brackets::get,
+        super::brackets::set,
+        super::brackets::delete,
     ),
     components(
         schemas(
@@ -104,6 +108,8 @@ use super::problem::{ExtensibleProblemType, ProblemDocument, ProblemType};
             matches on every read"),
         (name = "calendar", description = "The slots of the courts, the matches placed on them, \
             and the calendar by ISO week"),
+        (name = "brackets", description = "The final phase of a series: the bracket templates of \
+            txapela, and the bracket of each series, from pool ranks to the final"),
     ),
 )]
 struct ApiDoc;
@@ -177,18 +183,22 @@ mod tests {
             .map(|path| path.as_object().expect("should be an object").len())
             .sum();
         assert_eq!(
-            operations, 31,
+            operations, 35,
             "the health route, the contract route, the 5 routes of each of tournaments, series \
              and teams, 3 of pools, 3 of matches, 2 of standings, 3 of slots, 2 of the slot of \
-             a match and the calendar"
+             a match, the calendar, the bracket templates and 3 of the bracket of a series"
         );
     }
 
     #[test]
-    fn health_and_the_contract_need_no_token() {
+    fn health_the_contract_and_the_bracket_templates_need_no_token() {
         let document: serde_json::Value =
             serde_json::from_str(&document()).expect("should be JSON");
-        for path in ["/api/v1/health", "/api/v1/openapi.json"] {
+        for path in [
+            "/api/v1/health",
+            "/api/v1/openapi.json",
+            "/api/v1/bracket-templates",
+        ] {
             assert_eq!(
                 document["paths"][path]["get"]["security"],
                 serde_json::json!([{}]),
@@ -251,6 +261,11 @@ mod tests {
                 "/api/v1/tournaments/{slug}/slots/{court}/{date}/{time}",
                 "delete",
             ),
+            ("/api/v1/tournaments/{slug}/series/{series}/bracket", "put"),
+            (
+                "/api/v1/tournaments/{slug}/series/{series}/bracket",
+                "delete",
+            ),
         ] {
             assert_eq!(
                 security(path, method),
@@ -276,6 +291,7 @@ mod tests {
                 "get",
             ),
             ("/api/v1/tournaments/{slug}/calendar", "get"),
+            ("/api/v1/tournaments/{slug}/series/{series}/bracket", "get"),
         ] {
             assert_eq!(
                 security(path, method),
@@ -311,7 +327,7 @@ mod tests {
             "#/components/schemas/ExtensibleProblemType",
             "the document of the newer routes refers to the open list"
         );
-        let pools_routes = ["/draw", "/pools", "/matches", "/standings"];
+        let pools_routes = ["/draw", "/pools", "/matches", "/standings", "/bracket"];
         for (path, item) in document["paths"].as_object().expect("should have paths") {
             for (method, operation) in item.as_object().expect("should be an object") {
                 let conflict = operation["responses"]["409"]["$ref"].as_str();
@@ -355,6 +371,30 @@ mod tests {
             calendar["responses"]["409"].is_null(),
             "the calendar is a read: no conflict"
         );
+        let bracket = &document["paths"]["/api/v1/tournaments/{slug}/series/{series}/bracket"];
+        for method in ["put", "delete"] {
+            assert_eq!(
+                bracket[method]["responses"]["409"]["$ref"], "#/components/responses/PoolsConflict",
+                "{method} of a bracket answers not-in-pools from the open list"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bracket_shows_its_phase_from_the_open_list_and_takes_one_of_four() {
+        let document: serde_json::Value =
+            serde_json::from_str(&document()).expect("should be JSON");
+        let schemas = &document["components"]["schemas"];
+        assert_eq!(
+            schemas["BracketMatch"]["properties"]["phase"]["$ref"],
+            "#/components/schemas/MatchPhase",
+            "a response shows the extensible phase of a match"
+        );
+        assert_eq!(
+            schemas["BracketPhase"]["enum"],
+            serde_json::json!(["barrage", "quarter_final", "semi_final", "final"]),
+            "a request takes the phases of a bracket, never pool"
+        );
     }
 
     #[test]
@@ -363,7 +403,10 @@ mod tests {
             serde_json::from_str(&document()).expect("should be JSON");
         let schemas = &document["components"]["schemas"];
         for (schema, values) in [
-            ("MatchPhase", serde_json::json!(["pool"])),
+            (
+                "MatchPhase",
+                serde_json::json!(["pool", "barrage", "quarter_final", "semi_final", "final"]),
+            ),
             (
                 "MatchState",
                 serde_json::json!(["scheduled", "played", "forfeit", "postponed"]),

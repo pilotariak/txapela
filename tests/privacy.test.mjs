@@ -19,6 +19,7 @@ import {
   moveTo,
   placeMatch,
   playerBody,
+  setBracket,
   startApi,
   teamBody,
 } from "./worker.mjs";
@@ -83,8 +84,15 @@ async function seed(slug) {
   }
 }
 
+// Semi-finals for one pool of four, then the final: a bracket of the organizer's own.
+const SEMIS = [
+  { key: "SF1", phase: "semi_final", sides: [{ pool: "A", rank: 1 }, { pool: "A", rank: 4 }] },
+  { key: "SF2", phase: "semi_final", sides: [{ pool: "A", rank: 2 }, { pool: "A", rank: 3 }] },
+  { key: "F", phase: "final", sides: [{ winner_of: "SF1" }, { winner_of: "SF2" }] },
+];
+
 // A tournament in pools: four teams whose players carry secrets, drawn in one pool, the result of
-// its first match, and that match on a slot.
+// its first match, that match on a slot, and the bracket of the series.
 async function seedPools(slug) {
   await createTournament(call, { slug });
   await createSeries(call, slug);
@@ -115,6 +123,9 @@ async function seedPools(slug) {
   const placed = await placeMatch(call, slug, "A", 1, { court: 1, date: "2027-04-10", time: "10:00" });
   assert.equal(placed.status, 200, "a match on a slot");
   await placed.body?.cancel();
+  const bracket = await setBracket(call, slug, { matches: SEMIS });
+  assert.equal(bracket.status, 200, "a bracket set");
+  await bracket.body?.cancel();
 }
 
 before(async () => {
@@ -186,6 +197,16 @@ test("no public route returns a licence, a contact, a registration date or a fee
       assertNoSecret(text, `GET ${path}${options.token ? " as the organizer" : ""}`);
       assert.doesNotMatch(text, ORGANIZER_ONLY, `GET ${path} holds no organizer-only field, whoever calls`);
     }
+  }
+  const bracket = `/tournaments/${POOLS}/series/1re-serie-a/bracket`;
+  assert.ok(publicPaths(POOLS).includes(bracket), "the contract lists the bracket route");
+  for (const options of [{}, asOrganizer]) {
+    const res = await call("GET", bracket, options);
+    const text = await res.text();
+    assert.equal(res.status, 200, `GET ${bracket}`);
+    assert.deepEqual(JSON.parse(text), { matches: SEMIS }, "pool ranks and match keys");
+    assert.doesNotMatch(text, /first_name|last_name|"number"/, `GET ${bracket} names no team and no player`);
+    assertNoSecret(text, `GET ${bracket}${options.token ? " as the organizer" : ""}`);
   }
   const teams = await (await call("GET", `/tournaments/${OPEN}/teams`)).json();
   assert.deepEqual(
@@ -270,6 +291,26 @@ test("no problem detail quotes a licence or a contact", async () => {
         call("PUT", `/tournaments/${POOLS}/series/1re-serie-a/pools/A/matches/2/slot`, {
           ...asOrganizer,
           body: { court: 1, date: "2027-04-10", time: SECRETS.kepa.contact },
+        }),
+      422,
+      "invalid-request",
+    ],
+    [
+      "a contact sent as the key of a match of a bracket",
+      () =>
+        call("PUT", `/tournaments/${POOLS}/series/1re-serie-a/bracket`, {
+          ...asOrganizer,
+          body: { matches: [{ ...SEMIS[0], key: SECRETS.ane.contact }, ...SEMIS.slice(1)] },
+        }),
+      422,
+      "invalid-request",
+    ],
+    [
+      "a contact sent as the name of a bracket template",
+      () =>
+        call("PUT", `/tournaments/${POOLS}/series/1re-serie-a/bracket`, {
+          ...asOrganizer,
+          body: { template: SECRETS.peio.contact },
         }),
       422,
       "invalid-request",

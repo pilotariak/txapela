@@ -17,6 +17,7 @@
 use serde::Serialize;
 use worker::{Error, Response, console_error};
 
+use crate::domain::bracket::BracketError;
 use crate::domain::pool::PoolError;
 use crate::domain::series::SeriesError;
 use crate::domain::slot::SlotError;
@@ -287,6 +288,16 @@ impl From<SlotError> for Problem {
     }
 }
 
+impl From<BracketError> for Problem {
+    fn from(error: BracketError) -> Self {
+        let kind = match &error {
+            BracketError::NotInPools(_) => ProblemType::NotInPools,
+            BracketError::Invalid { .. } => ProblemType::InvalidRequest,
+        };
+        Self::detail(kind, error.to_string())
+    }
+}
+
 /// Logs what failed without request data: a D1 message names a table or a constraint, never a
 /// bound value. Other errors are logged by kind only, since a deserialization message can quote
 /// a stored value.
@@ -366,8 +377,8 @@ pub(crate) mod responses {
     #[response(content_type = "application/problem+json")]
     pub(crate) struct SeriesAndTeamsConflict(ExtensibleProblemDocument);
 
-    /// A draw, a move, a tiebreak or a result that the tournament or the series forbid: the
-    /// tournament is not in its pools, or the series has results.
+    /// A draw, a move, a tiebreak, a result or a write of a bracket that the tournament or the
+    /// series forbid: the tournament is not in its pools, or the series has results.
     #[derive(utoipa::ToResponse)]
     #[response(content_type = "application/problem+json")]
     pub(crate) struct PoolsConflict(ExtensibleProblemDocument);
@@ -383,6 +394,7 @@ pub(crate) mod responses {
 #[cfg(test)]
 mod tests {
     use super::{FROZEN, Problem, ProblemType};
+    use crate::domain::bracket::BracketError;
     use crate::domain::pool::PoolError;
     use crate::domain::pool::PoolName;
     use crate::domain::rule::Invalid;
@@ -622,6 +634,38 @@ mod tests {
             &ProblemType::ALL[ProblemType::ALL.len() - 2..],
             &[ProblemType::StillADraft, ProblemType::SlotTaken],
             "new types go to the end of the list"
+        );
+    }
+
+    #[test]
+    fn bracket_errors_map_to_existing_problems_outside_the_closed_list() {
+        for (error, kind, detail) in [
+            (
+                BracketError::NotInPools(NotInPools(Status::Finals)),
+                ProblemType::NotInPools,
+                "status: pools are drawn and played while the tournament is pools, not finals",
+            ),
+            (
+                BracketError::Invalid {
+                    place: "matches[3].sides[1].rank".to_owned(),
+                    reason: "is beyond the teams of its pool".to_owned(),
+                },
+                ProblemType::InvalidRequest,
+                "matches[3].sides[1].rank: is beyond the teams of its pool",
+            ),
+        ] {
+            let problem = Problem::from(error);
+            assert_eq!(problem.kind, kind, "{detail} answers {kind:?}");
+            assert_eq!(
+                problem.detail.as_deref(),
+                Some(detail),
+                "the detail names the place by its index"
+            );
+        }
+        assert_eq!(
+            ProblemType::ALL.len(),
+            18,
+            "brackets add no problem type: their 409 is not-in-pools, their 422 invalid-request"
         );
     }
 }

@@ -1,0 +1,24 @@
+[
+  {
+    "name": "one-pool-of-six",
+    "matches": [
+      { "key": "B1", "phase": "barrage", "sides": [{ "pool": "A", "rank": 3 }, { "pool": "A", "rank": 6 }] },
+      { "key": "B2", "phase": "barrage", "sides": [{ "pool": "A", "rank": 4 }, { "pool": "A", "rank": 5 }] },
+      { "key": "SF1", "phase": "semi_final", "sides": [{ "pool": "A", "rank": 1 }, { "winner_of": "B2" }] },
+      { "key": "SF2", "phase": "semi_final", "sides": [{ "pool": "A", "rank": 2 }, { "winner_of": "B1" }] },
+      { "key": "F", "phase": "final", "sides": [{ "winner_of": "SF1" }, { "winner_of": "SF2" }] }
+    ]
+  },
+  {
+    "name": "two-pools-of-four",
+    "matches": [
+      { "key": "QF1", "phase": "quarter_final", "sides": [{ "pool": "A", "rank": 1 }, { "pool": "B", "rank": 4 }] },
+      { "key": "QF2", "phase": "quarter_final", "sides": [{ "pool": "B", "rank": 2 }, { "pool": "A", "rank": 3 }] },
+      { "key": "QF3", "phase": "quarter_final", "sides": [{ "pool": "B", "rank": 1 }, { "pool": "A", "rank": 4 }] },
+      { "key": "QF4", "phase": "quarter_final", "sides": [{ "pool": "A", "rank": 2 }, { "pool": "B", "rank": 3 }] },
+      { "key": "SF1", "phase": "semi_final", "sides": [{ "winner_of": "QF1" }, { "winner_of": "QF2" }] },
+      { "key": "SF2", "phase": "semi_final", "sides": [{ "winner_of": "QF3" }, { "winner_of": "QF4" }] },
+      { "key": "F", "phase": "final", "sides": [{ "winner_of": "SF1" }, { "winner_of": "SF2" }] }
+    ]
+  }
+]
