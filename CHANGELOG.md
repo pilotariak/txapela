@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/pilotariak/txapela/compare/txapela-v0.1.0...txapela-v0.2.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **finals:** choose the bracket of each series ([#31](https://github.com/pilotariak/txapela/issues/31)) ([c4bb09b](https://github.com/pilotariak/txapela/commit/c4bb09b96c694196c7a9339aafbd94fdadb379e2)), closes [#10](https://github.com/pilotariak/txapela/issues/10)
+
+
+### 🚨 Maintenance
+
+* **lint:** exclude CHANGELOG.md from rumdl ([#28](https://github.com/pilotariak/txapela/issues/28)) ([66363e8](https://github.com/pilotariak/txapela/commit/66363e871e4448a5b58afead641c6f0df173381a))
+
 ## 0.1.0 (2026-11-29)
 
 

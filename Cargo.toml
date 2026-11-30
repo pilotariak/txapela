@@ -3,7 +3,7 @@
 
 [package]
 name = "txapela"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Nicolas Lamirault <nicolas.lamirault@gmail.com>"]
 edition = "2024"
 description = "Pelota tournaments run by a club: a Cloudflare Worker in Rust with a D1 database"
