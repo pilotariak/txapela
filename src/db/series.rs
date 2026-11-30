@@ -1,15 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (C) Nicolas Lamirault <nicolas.lamirault@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-//! `series`: the series of a tournament, each found by the slug of its tournament and its own.
+//! `series`: the series of a tournament, each found by the slug of its tournament and its own,
+//! and the bracket of a series, `series.bracket`.
 //!
 //! The INTEGER PRIMARY KEY of a series never leaves D1. A series stores its specialty as TEXT,
-//! without a foreign key to `tournament_specialties`: `domain` keeps it declared.
+//! without a foreign key to `tournament_specialties`: `domain` keeps it declared. It stores its
+//! bracket as JSON, which `domain` writes and reads back ([`Bracket::to_value`]).
 
 use serde::Deserialize;
-use worker::{D1Database, Result};
+use worker::wasm_bindgen::JsValue;
+use worker::{D1Database, D1PreparedStatement, Result};
 
+use super::pools::{Requires, chain, guard, series_id};
 use super::{batch, corrupt, int, registration_open, statement, text, write};
+use crate::domain::bracket::Bracket;
 use crate::domain::series::{Series, SeriesTeams};
 use crate::domain::slug::Slug;
 use crate::domain::team::TeamStatus;
@@ -230,6 +235,88 @@ pub(crate) async fn teams(
         teams: row.teams,
         registered: row.registered,
     })
+}
+
+#[derive(Deserialize)]
+struct BracketRow {
+    bracket: Option<String>,
+}
+
+/// The bracket of a series: `None` when it has none, or no series has this slug.
+pub(crate) async fn bracket(
+    db: &D1Database,
+    tournament: &Slug,
+    series: &Slug,
+) -> Result<Option<Bracket>> {
+    statement(
+        db,
+        "SELECT s.bracket AS bracket FROM series s JOIN tournaments t ON t.id = s.tournament_id \
+         WHERE t.slug = ? AND s.slug = ?",
+        &[text(tournament.as_str()), text(series.as_str())],
+    )?
+    .first::<BracketRow>(None)
+    .await?
+    .and_then(|row| row.bracket)
+    .map(|stored| Bracket::from_stored(&stored).ok_or_else(|| corrupt("series.bracket")))
+    .transpose()
+}
+
+/// Writes the bracket of a series, replacing the one it has, while the tournament is `pools` and
+/// the pools of the series are at `revision`, the pools the bracket was checked against: `false`
+/// when not, and nothing is written.
+pub(crate) async fn set_bracket(
+    db: &D1Database,
+    tournament: &Slug,
+    series: &Slug,
+    revision: i64,
+    bracket: &Bracket,
+) -> Result<bool> {
+    let guard = guard(
+        series,
+        Requires {
+            no_results: false,
+            revision: Some(revision),
+        },
+    );
+    let (ids, values) = series_id(&guard, tournament, series);
+    write(statement(
+        db,
+        &format!("UPDATE series SET bracket = ? WHERE id IN ({ids})"),
+        &chain(&[super::json(&bracket.to_value())], values),
+    )?)
+    .await
+}
+
+/// Removes the bracket of a series while the tournament is `pools`: `false` when not, and
+/// nothing is written. A series without a bracket stays without one, and the statement still
+/// counts its row.
+pub(crate) async fn remove_bracket(
+    db: &D1Database,
+    tournament: &Slug,
+    series: &Slug,
+) -> Result<bool> {
+    let guard = guard(series, Requires::default());
+    let (ids, values) = series_id(&guard, tournament, series);
+    write(statement(
+        db,
+        &format!("UPDATE series SET bracket = NULL WHERE id IN ({ids})"),
+        &values,
+    )?)
+    .await
+}
+
+/// Removes the bracket of the series `ids` selects, in the batch of a draw or a move: the pools
+/// it was checked against change.
+pub(crate) fn clear_bracket(
+    db: &D1Database,
+    ids: &str,
+    values: &[JsValue],
+) -> Result<D1PreparedStatement> {
+    statement(
+        db,
+        &format!("UPDATE series SET bracket = NULL WHERE id IN ({ids})"),
+        values,
+    )
 }
 
 #[derive(Deserialize)]

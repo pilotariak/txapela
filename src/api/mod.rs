@@ -11,6 +11,7 @@
 //! it from the Worker's clock, passed in.
 
 mod auth;
+mod brackets;
 mod calendar;
 mod contract;
 pub(crate) mod cors;
@@ -53,7 +54,7 @@ macro_rules! v1 {
 /// The largest request body: a tournament is a few kilobytes at most.
 const MAX_BODY_BYTES: usize = 16 * 1024;
 
-/// How many times a write of the pools or of the slots reads the state D1 holds, checks it with
+/// How many times a write of the pools, of the slots or of a bracket reads the state D1 holds, checks it with
 /// the rules of `domain`, and runs its guarded write. D1 refuses the write when another request
 /// changed that state in between, such as a move of another team or a match placed on the slot:
 /// the next attempt reads the new state, and answers the problem of a rule it now breaks. After
@@ -149,7 +150,27 @@ pub(crate) fn routes(router: Router<'_, ()>) -> Router<'_, ()> {
             v1!("/tournaments/:slug/series/:series/standings"),
             |req, ctx| run(standings::get(req, ctx)),
         );
-    calendar_routes(router)
+    bracket_routes(calendar_routes(router))
+}
+
+/// Registers the routes of the bracket templates and of the bracket of a series.
+fn bracket_routes(router: Router<'_, ()>) -> Router<'_, ()> {
+    router
+        .get(v1!("/bracket-templates"), |_, _| {
+            brackets::templates().or_else(Problem::into_response)
+        })
+        .get_async(
+            v1!("/tournaments/:slug/series/:series/bracket"),
+            |req, ctx| run(brackets::get(req, ctx)),
+        )
+        .put_async(
+            v1!("/tournaments/:slug/series/:series/bracket"),
+            |req, ctx| run(brackets::set(req, ctx)),
+        )
+        .delete_async(
+            v1!("/tournaments/:slug/series/:series/bracket"),
+            |req, ctx| run(brackets::delete(req, ctx)),
+        )
 }
 
 /// Registers the routes of the slots, of the slot of a match and of the calendar.

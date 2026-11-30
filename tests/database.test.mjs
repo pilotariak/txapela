@@ -210,6 +210,18 @@ test("the migrations create every table of the schema", async () => {
   assert.ok(column.success, "series has the revision of its pools");
   const slot = await db.prepare("SELECT slot_id FROM matches LIMIT 0").all();
   assert.ok(slot.success, "a match has its slot");
+  const bracket = await db.prepare("SELECT bracket FROM series LIMIT 0").all();
+  assert.ok(bracket.success, "a series has its bracket");
+});
+
+test("a series starts without a bracket, which is JSON text without a CHECK", async () => {
+  const id = await seedTournament("bracket-column");
+  const series = await seedSeries(id, "1re-serie", 100);
+  const bracketOf = async () => (await db.prepare("SELECT bracket FROM series WHERE id = ?").bind(series).first()).bracket;
+  assert.equal(await bracketOf(), null, "NULL: no bracket");
+  // src/domain/ checks the bracket: D1 stores the text it is given.
+  await db.prepare("UPDATE series SET bracket = '{\"matches\":[]}' WHERE id = ?").bind(series).run();
+  assert.equal(await bracketOf(), '{"matches":[]}', "the JSON as written");
 });
 
 test("D1 enforces foreign keys and the unique keys of tournaments", async () => {

@@ -13,7 +13,8 @@
 //! statement that adds one to `series.pools_revision`, under the same guard: whether it wrote
 //! ([`written_last`]) says whether the batch applied. A move generates again the matches of the
 //! pools it touches from the teams the route read: the revision makes D1 refuse it when another
-//! draw or move changed those teams in between.
+//! draw or move changed those teams in between. Both remove the bracket of the series, which was
+//! checked against the pools they change.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,8 @@ use worker::wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Result};
 
 use super::{
-    Guard, batch, corrupt, int, matches, players, pool_teams, statement, text, written_last,
+    Guard, batch, corrupt, int, matches, players, pool_teams, series as series_rows, statement,
+    text, written_last,
 };
 use crate::domain::matches::{Match, MatchState};
 use crate::domain::player::Player;
@@ -188,7 +190,8 @@ pub(crate) async fn load(db: &D1Database, tournament: &Slug, series: &Slug) -> R
 
 /// Replaces the pools of a series with a draw, their teams and their matches, in one
 /// transaction, while the tournament is `pools` and the series has no result: `false` when not,
-/// and nothing is written.
+/// and nothing is written. The tiebreak goes with the pools, and the bracket of the series goes
+/// too.
 pub(crate) async fn draw(
     db: &D1Database,
     tournament: &Slug,
@@ -225,6 +228,7 @@ pub(crate) async fn draw(
         )?,
         pool_teams::insert(db, &ids, &values, pools)?,
         matches::insert(db, &ids, &values, games)?,
+        series_rows::clear_bracket(db, &ids, &values)?,
         next_revision(db, &ids, &values)?,
     ];
     written_last(&batch(db, statements).await?)
@@ -232,7 +236,8 @@ pub(crate) async fn draw(
 
 /// Moves a team to another pool and writes again the matches of both pools, in one transaction,
 /// while the tournament is `pools`, the series has no result and its pools are at `revision`:
-/// `false` when not, and nothing is written. The tiebreak of both pools goes.
+/// `false` when not, and nothing is written. The tiebreak of both pools goes, and the bracket of
+/// the series.
 pub(crate) async fn move_team(
     db: &D1Database,
     tournament: &Slug,
@@ -253,6 +258,7 @@ pub(crate) async fn move_team(
         matches::delete_in(db, &ids, &values, touched)?,
         pool_teams::move_team(db, &ids, &values, moved.team, moved.to)?,
         pool_teams::clear_tiebreak(db, &ids, &values, touched)?,
+        series_rows::clear_bracket(db, &ids, &values)?,
         matches::insert(db, &ids, &values, &moved.matches)?,
         next_revision(db, &ids, &values)?,
     ];

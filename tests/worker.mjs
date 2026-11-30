@@ -268,6 +268,12 @@ export function recordResult(call, slug, pool, number, body) {
   return call("PUT", seriesPath(slug, `/pools/${pool}/matches/${number}/result`), { token: ORGANIZER_TOKEN, body });
 }
 
+// Sets the bracket of the series 1re-serie-a as the organizer: `body` names a template
+// ({ template }) or gives matches of the organizer's own ({ matches }).
+export function setBracket(call, slug, body) {
+  return call("PUT", seriesPath(slug, "/bracket"), { token: ORGANIZER_TOKEN, body });
+}
+
 // A definition of slots for the default tournament: the weekend of Saturday 2027-04-10 (ISO week
 // 2027-W14), court 1 at 10:00 and 14:00, court 2 at 10:00, with `changes` on top.
 export function slotsBody(changes = {}) {

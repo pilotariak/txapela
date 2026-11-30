@@ -13,6 +13,8 @@ matches on the courts, final phase and public results. Organizers write the data
 - Pools drawn in snake order of the seeds, away from the teams of the same club, with their round robins
 - Results and forfeits checked against the target score, and standings computed from the matches
 - A calendar of court slots, each pool match placed on one, read by ISO week
+- A bracket per series for the final phase, copied from a template that txapela ships or written by the organizer,
+  checked against the pools of the series
 - Licence numbers and contacts of players for the organizer only, stored in the EU
 - REST API under `/api/v1/`, RFC 9457 errors, and an OpenAPI 3.1 contract served at
   [`/api/v1/openapi.json`](https://txapela.pilotariak.com/api/v1/openapi.json)
